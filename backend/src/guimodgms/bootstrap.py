@@ -1,0 +1,51 @@
+"""Racine de composition : c'est le SEUL endroit qui connaît à la fois les cas d'usage et les adaptateurs concrets."""
+
+from __future__ import annotations
+
+from concurrent.futures import Executor, ThreadPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path
+
+from guimodgms.adapters.outbound.demo.demo_dispatch_runner import DemoDispatchRunner
+from guimodgms.adapters.outbound.gams.gams_command_line_runner import GamsCommandLineRunner
+from guimodgms.adapters.outbound.gams.gams_input_renderer import GamsIncludeFileRenderer
+from guimodgms.adapters.outbound.persistence.sqlite_repository import SqliteRepository
+from guimodgms.application.use_cases.parameter_value_use_cases import ParameterValueUseCases
+from guimodgms.application.use_cases.run_use_cases import RunUseCases
+from guimodgms.application.use_cases.structure_use_cases import StructureUseCases
+
+
+@dataclass(frozen=True)
+class ApplicationContainer:
+    """Regroupe les cas d'usage prêts à l'emploi, que les adaptateurs entrants (HTTP) consomment."""
+
+    structure_use_cases: StructureUseCases
+    parameter_value_use_cases: ParameterValueUseCases
+    run_use_cases: RunUseCases
+
+
+def build_application_container(data_directory: Path, background_executor: Executor | None = None) -> ApplicationContainer:
+    """Assemble dépôts, exécuteurs de calcul et cas d'usage.
+
+    `data_directory` contient la base SQLite (`study.sqlite3`) et un dossier par calcul (`runs/<id>`).
+    `background_executor` est remplaçable (les tests utilisent un exécuteur synchrone).
+    """
+    repository = SqliteRepository(data_directory / "study.sqlite3")
+    input_renderer = GamsIncludeFileRenderer()
+    return ApplicationContainer(
+        structure_use_cases=StructureUseCases(repository, repository),
+        parameter_value_use_cases=ParameterValueUseCases(repository, repository),
+        run_use_cases=RunUseCases(
+            structure_repository=repository,
+            value_repository=repository,
+            run_repository=repository,
+            settings_repository=repository,
+            runners_by_kind={
+                "demo": DemoDispatchRunner(),
+                "gams_cli": GamsCommandLineRunner(input_renderer),
+            },
+            model_input_renderer=input_renderer,
+            background_executor=background_executor or ThreadPoolExecutor(max_workers=1),
+            runs_directory=data_directory / "runs",
+        ),
+    )

@@ -1,0 +1,298 @@
+"""Adaptateur de persistance SQLite : implémente tous les ports de stockage dans un seul fichier de base.
+
+Une connexion est ouverte par opération : cela rend le dépôt utilisable depuis plusieurs threads
+(l'interface web et le calcul en arrière-plan) sans partager de connexion.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from contextlib import closing
+from datetime import datetime
+from pathlib import Path
+
+from guimodgms.domain.entities import (
+    ComponentDefinition,
+    IndexedValues,
+    OutputDefinition,
+    ParameterDefinition,
+    RunRecord,
+    RunSettings,
+    RunStatus,
+    SetDefinition,
+)
+
+DATABASE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS sets (
+    name TEXT PRIMARY KEY, label TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+    parent_set_name TEXT, is_time_axis INTEGER NOT NULL DEFAULT 0, elements_json TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS components (
+    name TEXT PRIMARY KEY, label TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', color TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS parameters (
+    name TEXT PRIMARY KEY, label TEXT NOT NULL, unit TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '',
+    dimension_set_names_json TEXT NOT NULL, component_name TEXT, default_value REAL
+);
+CREATE TABLE IF NOT EXISTS parameter_values (
+    parameter_name TEXT PRIMARY KEY, entries_json TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS outputs (
+    name TEXT PRIMARY KEY, label TEXT NOT NULL, unit TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '',
+    dimension_set_names_json TEXT NOT NULL, component_name TEXT
+);
+CREATE TABLE IF NOT EXISTS runs (
+    run_id TEXT PRIMARY KEY, label TEXT NOT NULL, status TEXT NOT NULL, runner_kind TEXT NOT NULL,
+    created_at TEXT NOT NULL, finished_at TEXT, log_text TEXT NOT NULL DEFAULT '', error_message TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS run_output_values (
+    run_id TEXT NOT NULL, output_name TEXT NOT NULL, entries_json TEXT NOT NULL,
+    PRIMARY KEY (run_id, output_name)
+);
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value_json TEXT NOT NULL);
+"""
+
+
+def encode_indexed_values(values: IndexedValues) -> str:
+    """Sérialise des valeurs indexées en JSON compact : {"keys": [[...]], "values": [...]}."""
+    return json.dumps({"keys": [list(key) for key in values], "values": list(values.values())}, separators=(",", ":"))
+
+
+def decode_indexed_values(entries_json: str) -> IndexedValues:
+    """Désérialise le JSON produit par `encode_indexed_values`."""
+    decoded = json.loads(entries_json)
+    return {tuple(key): float(value) for key, value in zip(decoded["keys"], decoded["values"])}
+
+
+class SqliteRepository:
+    """Implémente StructureRepository, ParameterValueRepository, RunRepository et SettingsRepository."""
+
+    def __init__(self, database_path: Path) -> None:
+        self._database_path = database_path
+        database_path.parent.mkdir(parents=True, exist_ok=True)
+        with self._connect() as connection:
+            connection.executescript(DATABASE_SCHEMA)
+
+    def _connect(self) -> sqlite3.Connection:
+        """Ouvre une connexion neuve (dictionnaire de lignes, clés étrangères non utilisées volontairement)."""
+        connection = sqlite3.connect(self._database_path, timeout=30)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA journal_mode=WAL")
+        return connection
+
+    def _execute(self, sql: str, parameters: tuple = ()) -> None:
+        """Exécute une écriture et la valide."""
+        with closing(self._connect()) as connection, connection:
+            connection.execute(sql, parameters)
+
+    def _fetch_all(self, sql: str, parameters: tuple = ()) -> list[sqlite3.Row]:
+        """Exécute une lecture et renvoie toutes les lignes."""
+        with closing(self._connect()) as connection:
+            return connection.execute(sql, parameters).fetchall()
+
+    # ------------------------------------------------------------------ ensembles
+
+    @staticmethod
+    def _row_to_set(row: sqlite3.Row) -> SetDefinition:
+        """Convertit une ligne SQL en `SetDefinition`."""
+        return SetDefinition(
+            name=row["name"], label=row["label"], description=row["description"],
+            parent_set_name=row["parent_set_name"], is_time_axis=bool(row["is_time_axis"]),
+            elements=tuple(json.loads(row["elements_json"])),
+        )
+
+    def list_sets(self) -> list[SetDefinition]:
+        return [self._row_to_set(row) for row in self._fetch_all("SELECT * FROM sets ORDER BY rowid")]
+
+    def get_set(self, set_name: str) -> SetDefinition | None:
+        rows = self._fetch_all("SELECT * FROM sets WHERE name = ?", (set_name,))
+        return self._row_to_set(rows[0]) if rows else None
+
+    def save_set(self, set_definition: SetDefinition) -> None:
+        self._execute(
+            """INSERT INTO sets (name, label, description, parent_set_name, is_time_axis, elements_json)
+               VALUES (?, ?, ?, ?, ?, ?)
+               ON CONFLICT(name) DO UPDATE SET label=excluded.label, description=excluded.description,
+               parent_set_name=excluded.parent_set_name, is_time_axis=excluded.is_time_axis,
+               elements_json=excluded.elements_json""",
+            (set_definition.name, set_definition.label, set_definition.description,
+             set_definition.parent_set_name, int(set_definition.is_time_axis),
+             json.dumps(list(set_definition.elements))),
+        )
+
+    def delete_set(self, set_name: str) -> None:
+        self._execute("DELETE FROM sets WHERE name = ?", (set_name,))
+
+    # ------------------------------------------------------------------ composants
+
+    @staticmethod
+    def _row_to_component(row: sqlite3.Row) -> ComponentDefinition:
+        """Convertit une ligne SQL en `ComponentDefinition`."""
+        return ComponentDefinition(
+            name=row["name"], label=row["label"], description=row["description"], color=row["color"]
+        )
+
+    def list_components(self) -> list[ComponentDefinition]:
+        return [self._row_to_component(row) for row in self._fetch_all("SELECT * FROM components ORDER BY rowid")]
+
+    def get_component(self, component_name: str) -> ComponentDefinition | None:
+        rows = self._fetch_all("SELECT * FROM components WHERE name = ?", (component_name,))
+        return self._row_to_component(rows[0]) if rows else None
+
+    def save_component(self, component: ComponentDefinition) -> None:
+        self._execute(
+            """INSERT INTO components (name, label, description, color) VALUES (?, ?, ?, ?)
+               ON CONFLICT(name) DO UPDATE SET label=excluded.label, description=excluded.description,
+               color=excluded.color""",
+            (component.name, component.label, component.description, component.color),
+        )
+
+    def delete_component(self, component_name: str) -> None:
+        self._execute("DELETE FROM components WHERE name = ?", (component_name,))
+
+    # ------------------------------------------------------------------ paramètres
+
+    @staticmethod
+    def _row_to_parameter(row: sqlite3.Row) -> ParameterDefinition:
+        """Convertit une ligne SQL en `ParameterDefinition`."""
+        return ParameterDefinition(
+            name=row["name"], label=row["label"], unit=row["unit"], description=row["description"],
+            dimension_set_names=tuple(json.loads(row["dimension_set_names_json"])),
+            component_name=row["component_name"], default_value=row["default_value"],
+        )
+
+    def list_parameters(self) -> list[ParameterDefinition]:
+        return [self._row_to_parameter(row) for row in self._fetch_all("SELECT * FROM parameters ORDER BY rowid")]
+
+    def get_parameter(self, parameter_name: str) -> ParameterDefinition | None:
+        rows = self._fetch_all("SELECT * FROM parameters WHERE name = ?", (parameter_name,))
+        return self._row_to_parameter(rows[0]) if rows else None
+
+    def save_parameter(self, parameter: ParameterDefinition) -> None:
+        self._execute(
+            """INSERT INTO parameters (name, label, unit, description, dimension_set_names_json, component_name, default_value)
+               VALUES (?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(name) DO UPDATE SET label=excluded.label, unit=excluded.unit,
+               description=excluded.description, dimension_set_names_json=excluded.dimension_set_names_json,
+               component_name=excluded.component_name, default_value=excluded.default_value""",
+            (parameter.name, parameter.label, parameter.unit, parameter.description,
+             json.dumps(list(parameter.dimension_set_names)), parameter.component_name, parameter.default_value),
+        )
+
+    def delete_parameter(self, parameter_name: str) -> None:
+        self._execute("DELETE FROM parameters WHERE name = ?", (parameter_name,))
+
+    # ------------------------------------------------------------------ sorties
+
+    @staticmethod
+    def _row_to_output(row: sqlite3.Row) -> OutputDefinition:
+        """Convertit une ligne SQL en `OutputDefinition`."""
+        return OutputDefinition(
+            name=row["name"], label=row["label"], unit=row["unit"], description=row["description"],
+            dimension_set_names=tuple(json.loads(row["dimension_set_names_json"])),
+            component_name=row["component_name"],
+        )
+
+    def list_outputs(self) -> list[OutputDefinition]:
+        return [self._row_to_output(row) for row in self._fetch_all("SELECT * FROM outputs ORDER BY rowid")]
+
+    def get_output(self, output_name: str) -> OutputDefinition | None:
+        rows = self._fetch_all("SELECT * FROM outputs WHERE name = ?", (output_name,))
+        return self._row_to_output(rows[0]) if rows else None
+
+    def save_output(self, output: OutputDefinition) -> None:
+        self._execute(
+            """INSERT INTO outputs (name, label, unit, description, dimension_set_names_json, component_name)
+               VALUES (?, ?, ?, ?, ?, ?)
+               ON CONFLICT(name) DO UPDATE SET label=excluded.label, unit=excluded.unit,
+               description=excluded.description, dimension_set_names_json=excluded.dimension_set_names_json,
+               component_name=excluded.component_name""",
+            (output.name, output.label, output.unit, output.description,
+             json.dumps(list(output.dimension_set_names)), output.component_name),
+        )
+
+    def delete_output(self, output_name: str) -> None:
+        self._execute("DELETE FROM outputs WHERE name = ?", (output_name,))
+
+    # ------------------------------------------------------------------ valeurs des paramètres
+
+    def get_parameter_values(self, parameter_name: str) -> IndexedValues:
+        rows = self._fetch_all("SELECT entries_json FROM parameter_values WHERE parameter_name = ?", (parameter_name,))
+        return decode_indexed_values(rows[0]["entries_json"]) if rows else {}
+
+    def replace_parameter_values(self, parameter_name: str, values: IndexedValues) -> None:
+        self._execute(
+            """INSERT INTO parameter_values (parameter_name, entries_json) VALUES (?, ?)
+               ON CONFLICT(parameter_name) DO UPDATE SET entries_json=excluded.entries_json""",
+            (parameter_name, encode_indexed_values(values)),
+        )
+
+    def delete_parameter_values(self, parameter_name: str) -> None:
+        self._execute("DELETE FROM parameter_values WHERE parameter_name = ?", (parameter_name,))
+
+    # ------------------------------------------------------------------ calculs
+
+    @staticmethod
+    def _row_to_run(row: sqlite3.Row) -> RunRecord:
+        """Convertit une ligne SQL en `RunRecord`."""
+        return RunRecord(
+            run_id=row["run_id"], label=row["label"], status=RunStatus(row["status"]),
+            runner_kind=row["runner_kind"], created_at=datetime.fromisoformat(row["created_at"]),
+            finished_at=datetime.fromisoformat(row["finished_at"]) if row["finished_at"] else None,
+            log_text=row["log_text"], error_message=row["error_message"],
+        )
+
+    def save_run(self, run_record: RunRecord) -> None:
+        self._execute(
+            """INSERT INTO runs (run_id, label, status, runner_kind, created_at, finished_at, log_text, error_message)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(run_id) DO UPDATE SET label=excluded.label, status=excluded.status,
+               finished_at=excluded.finished_at, log_text=excluded.log_text, error_message=excluded.error_message""",
+            (run_record.run_id, run_record.label, run_record.status.value, run_record.runner_kind,
+             run_record.created_at.isoformat(),
+             run_record.finished_at.isoformat() if run_record.finished_at else None,
+             run_record.log_text, run_record.error_message),
+        )
+
+    def get_run(self, run_id: str) -> RunRecord | None:
+        rows = self._fetch_all("SELECT * FROM runs WHERE run_id = ?", (run_id,))
+        return self._row_to_run(rows[0]) if rows else None
+
+    def list_runs(self) -> list[RunRecord]:
+        return [self._row_to_run(row) for row in self._fetch_all("SELECT * FROM runs ORDER BY rowid")]
+
+    def delete_run(self, run_id: str) -> None:
+        self._execute("DELETE FROM run_output_values WHERE run_id = ?", (run_id,))
+        self._execute("DELETE FROM runs WHERE run_id = ?", (run_id,))
+
+    def save_run_output_values(self, run_id: str, output_name: str, values: IndexedValues) -> None:
+        self._execute(
+            """INSERT INTO run_output_values (run_id, output_name, entries_json) VALUES (?, ?, ?)
+               ON CONFLICT(run_id, output_name) DO UPDATE SET entries_json=excluded.entries_json""",
+            (run_id, output_name, encode_indexed_values(values)),
+        )
+
+    def get_run_output_values(self, run_id: str, output_name: str) -> IndexedValues | None:
+        rows = self._fetch_all(
+            "SELECT entries_json FROM run_output_values WHERE run_id = ? AND output_name = ?", (run_id, output_name)
+        )
+        return decode_indexed_values(rows[0]["entries_json"]) if rows else None
+
+    def list_run_output_names(self, run_id: str) -> list[str]:
+        rows = self._fetch_all("SELECT output_name FROM run_output_values WHERE run_id = ? ORDER BY rowid", (run_id,))
+        return [row["output_name"] for row in rows]
+
+    # ------------------------------------------------------------------ réglages
+
+    def load_run_settings(self) -> RunSettings:
+        rows = self._fetch_all("SELECT value_json FROM settings WHERE key = 'run_settings'")
+        return RunSettings(**json.loads(rows[0]["value_json"])) if rows else RunSettings()
+
+    def save_run_settings(self, settings: RunSettings) -> None:
+        payload = json.dumps(settings.__dict__)
+        self._execute(
+            """INSERT INTO settings (key, value_json) VALUES ('run_settings', ?)
+               ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json""",
+            (payload,),
+        )

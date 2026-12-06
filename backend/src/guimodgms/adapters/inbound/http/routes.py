@@ -1,0 +1,192 @@
+"""Routes REST (adaptateur entrant) : traduisent les requêtes HTTP en appels aux cas d'usage."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter
+
+from guimodgms.adapters.inbound.http.schemas import (
+    ComponentSchema,
+    CsvImportSchema,
+    ModelInputPreviewSchema,
+    OutputSchema,
+    ParameterSchema,
+    RunSchema,
+    RunSettingsSchema,
+    SetSchema,
+    StartRunSchema,
+    StudyOverviewSchema,
+    ValuesPayloadSchema,
+    ValuesResponseSchema,
+)
+from guimodgms.application.use_cases.parameter_value_use_cases import ParameterValueUseCases
+from guimodgms.application.use_cases.run_use_cases import RunUseCases
+from guimodgms.application.use_cases.structure_use_cases import StructureUseCases
+from guimodgms.domain.errors import ValidationFailure
+
+
+def build_api_router(
+    structure: StructureUseCases, parameter_values: ParameterValueUseCases, runs: RunUseCases
+) -> APIRouter:
+    """Construit le routeur de l'API en lui injectant les cas d'usage (aucun état global)."""
+    router = APIRouter(prefix="/api")
+
+    @router.get("/health")
+    def read_health() -> dict[str, str]:
+        """Vérifie que le serveur répond."""
+        return {"status": "ok"}
+
+    # ------------------------------------------------------------------ étude
+
+    @router.get("/study", response_model=StudyOverviewSchema)
+    def read_study_overview():
+        """Renvoie ensembles, composants, paramètres et sorties en une seule requête."""
+        return StudyOverviewSchema.from_domain(structure.get_study_overview())
+
+    # ------------------------------------------------------------------ ensembles
+
+    @router.post("/sets", response_model=SetSchema, status_code=201)
+    def create_set(payload: SetSchema):
+        """Crée un ensemble."""
+        return SetSchema.from_domain(structure.create_set(payload.to_domain()))
+
+    @router.put("/sets/{set_name}", response_model=SetSchema)
+    def update_set(set_name: str, payload: SetSchema):
+        """Modifie un ensemble existant."""
+        _ensure_same_name(set_name, payload.name)
+        return SetSchema.from_domain(structure.update_set(payload.to_domain()))
+
+    @router.delete("/sets/{set_name}", status_code=204)
+    def delete_set(set_name: str):
+        """Supprime un ensemble inutilisé."""
+        structure.delete_set(set_name)
+
+    # ------------------------------------------------------------------ composants
+
+    @router.post("/components", response_model=ComponentSchema, status_code=201)
+    def create_component(payload: ComponentSchema):
+        """Crée un composant."""
+        return ComponentSchema.from_domain(structure.create_component(payload.to_domain()))
+
+    @router.put("/components/{component_name}", response_model=ComponentSchema)
+    def update_component(component_name: str, payload: ComponentSchema):
+        """Modifie un composant."""
+        _ensure_same_name(component_name, payload.name)
+        return ComponentSchema.from_domain(structure.update_component(payload.to_domain()))
+
+    @router.delete("/components/{component_name}", status_code=204)
+    def delete_component(component_name: str):
+        """Supprime un composant (ses paramètres deviennent non rattachés)."""
+        structure.delete_component(component_name)
+
+    # ------------------------------------------------------------------ paramètres
+
+    @router.post("/parameters", response_model=ParameterSchema, status_code=201)
+    def create_parameter(payload: ParameterSchema):
+        """Crée la définition d'un paramètre."""
+        return ParameterSchema.from_domain(structure.create_parameter(payload.to_domain()))
+
+    @router.put("/parameters/{parameter_name}", response_model=ParameterSchema)
+    def update_parameter(parameter_name: str, payload: ParameterSchema):
+        """Modifie la définition d'un paramètre."""
+        _ensure_same_name(parameter_name, payload.name)
+        return ParameterSchema.from_domain(structure.update_parameter(payload.to_domain()))
+
+    @router.delete("/parameters/{parameter_name}", status_code=204)
+    def delete_parameter(parameter_name: str):
+        """Supprime un paramètre et ses valeurs."""
+        structure.delete_parameter(parameter_name)
+
+    @router.get("/parameters/{parameter_name}/values", response_model=ValuesResponseSchema)
+    def read_parameter_values(parameter_name: str):
+        """Renvoie les valeurs saisies d'un paramètre."""
+        parameter, values = parameter_values.get_parameter_values(parameter_name)
+        return ValuesResponseSchema.from_domain(parameter.name, parameter.dimension_set_names, values)
+
+    @router.put("/parameters/{parameter_name}/values", response_model=ValuesResponseSchema)
+    def replace_parameter_values(parameter_name: str, payload: ValuesPayloadSchema):
+        """Remplace toutes les valeurs d'un paramètre."""
+        parameter_values.replace_parameter_values(parameter_name, payload.to_domain())
+        parameter, values = parameter_values.get_parameter_values(parameter_name)
+        return ValuesResponseSchema.from_domain(parameter.name, parameter.dimension_set_names, values)
+
+    @router.post("/parameters/{parameter_name}/values/import-csv", response_model=ValuesResponseSchema)
+    def import_parameter_values_from_csv(parameter_name: str, payload: CsvImportSchema):
+        """Importe les valeurs d'un paramètre depuis un texte CSV."""
+        parameter_values.import_parameter_values_from_csv(parameter_name, payload.csv_text)
+        parameter, values = parameter_values.get_parameter_values(parameter_name)
+        return ValuesResponseSchema.from_domain(parameter.name, parameter.dimension_set_names, values)
+
+    # ------------------------------------------------------------------ sorties
+
+    @router.post("/outputs", response_model=OutputSchema, status_code=201)
+    def create_output(payload: OutputSchema):
+        """Déclare une sortie à récupérer."""
+        return OutputSchema.from_domain(structure.create_output(payload.to_domain()))
+
+    @router.put("/outputs/{output_name}", response_model=OutputSchema)
+    def update_output(output_name: str, payload: OutputSchema):
+        """Modifie la déclaration d'une sortie."""
+        _ensure_same_name(output_name, payload.name)
+        return OutputSchema.from_domain(structure.update_output(payload.to_domain()))
+
+    @router.delete("/outputs/{output_name}", status_code=204)
+    def delete_output(output_name: str):
+        """Supprime la déclaration d'une sortie."""
+        structure.delete_output(output_name)
+
+    # ------------------------------------------------------------------ calculs
+
+    @router.get("/run-settings", response_model=RunSettingsSchema)
+    def read_run_settings():
+        """Renvoie les réglages d'exécution."""
+        return RunSettingsSchema.from_domain(runs.get_run_settings())
+
+    @router.put("/run-settings", response_model=RunSettingsSchema)
+    def update_run_settings(payload: RunSettingsSchema):
+        """Enregistre les réglages d'exécution."""
+        return RunSettingsSchema.from_domain(runs.update_run_settings(payload.to_domain()))
+
+    @router.get("/model-input-preview", response_model=ModelInputPreviewSchema)
+    def preview_model_input():
+        """Aperçu du fichier d'entrée GAMS généré à partir des valeurs actuelles."""
+        return ModelInputPreviewSchema(text=runs.preview_model_input())
+
+    @router.post("/runs", response_model=RunSchema, status_code=202)
+    def start_run(payload: StartRunSchema):
+        """Lance un calcul en arrière-plan ; consulter ensuite GET /runs/{id} pour suivre son statut."""
+        return RunSchema.from_domain(runs.start_run(payload.label))
+
+    @router.get("/runs", response_model=list[RunSchema])
+    def list_runs():
+        """Historique des calculs, du plus récent au plus ancien."""
+        return [RunSchema.from_domain(run) for run in runs.list_runs()]
+
+    @router.get("/runs/{run_id}", response_model=RunSchema)
+    def read_run(run_id: str):
+        """Détail et statut d'un calcul."""
+        return RunSchema.from_domain(runs.get_run(run_id))
+
+    @router.delete("/runs/{run_id}", status_code=204)
+    def delete_run(run_id: str):
+        """Supprime un calcul et ses résultats."""
+        runs.delete_run(run_id)
+
+    @router.get("/runs/{run_id}/outputs")
+    def list_run_outputs(run_id: str) -> list[str]:
+        """Noms des sorties disponibles pour un calcul."""
+        return runs.list_run_output_names(run_id)
+
+    @router.get("/runs/{run_id}/outputs/{output_name}", response_model=ValuesResponseSchema)
+    def read_run_output_values(run_id: str, output_name: str):
+        """Valeurs d'une sortie pour un calcul. Les dimensions viennent de la déclaration de la sortie."""
+        output_definition, values = runs.get_run_output_values(run_id, output_name)
+        dimension_set_names = output_definition.dimension_set_names if output_definition else ()
+        return ValuesResponseSchema.from_domain(output_name, dimension_set_names, values)
+
+    return router
+
+
+def _ensure_same_name(name_in_path: str, name_in_body: str) -> None:
+    """Refuse une requête dont le nom dans l'URL diffère du nom dans le corps (le nom est l'identifiant)."""
+    if name_in_path != name_in_body:
+        raise ValidationFailure("Le nom dans l'URL doit être identique au nom dans le corps de la requête.")

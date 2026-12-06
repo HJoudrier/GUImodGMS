@@ -1,1 +1,57 @@
 # GUImodGMS
+
+Interface web pour **visualiser et éditer les paramètres, séries temporelles et résultats d'un modèle GAMS existant**.
+
+- **Ensembles** (temps, unités, sous-ensembles…) définis dans l'application, jamais en dur.
+- **Paramètres** : scalaires, par élément d'un ensemble, séries temporelles ou tableaux multi-dimensions, avec unité, valeur par défaut, import CSV.
+- **Composants** : regroupement de paramètres et de sorties qui agissent sur un même périmètre (simple organisation de l'interface ; n'importe quel découpage convient).
+- **Sorties** : déclarées par composant, relues après chaque calcul et tracées.
+- **Calculs** : lancés en arrière-plan, historique conservé, comparaison possible entre calculs via le sélecteur.
+
+## Lancer l'application
+
+```bash
+cd frontend && npm install && npm run build      # compile l'interface
+cd ../backend && pip install -e ".[dev]"
+python -m guimodgms.main                          # http://127.0.0.1:8000
+```
+
+Au premier lancement, une étude de démonstration (PV + 2 batteries + réseau, 72 pas horaires) est créée.
+`GUIMODGMS_SEED_DEMO=0` désactive ce comportement ; `GUIMODGMS_DATA_DIR` change le dossier des données (défaut `./data`).
+
+Développement : `uvicorn guimodgms.main:create_app --factory --reload` (backend) et `npm run dev` dans `frontend/` (proxy `/api` → port 8000).
+
+Tests : `cd backend && pytest` — `cd frontend && npm test`.
+
+## Brancher votre modèle GAMS
+
+Dans l'onglet **Calculs**, choisir le mode « GAMS » et renseigner le chemin du `.gms`. Ajouter **une seule fois** au modèle :
+
+```gams
+$if not set interface_data    $abort "interface_data non défini"
+$include "%interface_data%"     * ensembles et paramètres envoyés par l'interface
+* ... votre modèle existant ...
+execute_unload "%interface_results%", sortie_1, sortie_2;
+```
+
+Les noms des ensembles, paramètres et sorties dans l'interface doivent être **identiques** aux symboles GAMS.
+Les sorties sont relues avec `gdxdump ... format=csv` (colonne `Val` pour un paramètre, `Level` pour une variable).
+
+> **Non testé avec un vrai GAMS** : aucune licence n'était disponible pendant le développement. L'adaptateur `GamsCommandLineRunner` est testé avec un lanceur de processus simulé ; le premier essai réel peut demander des ajustements (voir le journal d'exécution dans l'interface).
+> Le mode « Démonstration » est une règle de dispatch gloutonne, **pas** une optimisation.
+
+## Architecture hexagonale (backend)
+
+```
+backend/src/guimodgms/
+  domain/          entités et règles de validation (aucune dépendance externe)
+  application/
+    ports/         interfaces : dépôts, exécuteur de calcul, rendu du fichier d'entrée
+    use_cases/     structure de l'étude, valeurs des paramètres, calculs
+  adapters/
+    inbound/http/  API REST FastAPI (+ service de l'interface compilée)
+    outbound/      persistence (SQLite), gams (CLI + fichier .inc), demo (simulation)
+  bootstrap.py     racine de composition : seul endroit qui relie ports et adaptateurs
+```
+
+Design visuel : `design-system/guimodgms/MASTER.md` (généré avec le skill ui-ux-pro-max : Fira Sans / Fira Code, thèmes sombre et clair).
