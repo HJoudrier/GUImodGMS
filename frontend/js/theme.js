@@ -11,7 +11,11 @@ export function currentTheme() {
 export function toggleTheme() {
   const next = currentTheme() === "dark" ? "light" : "dark";
   document.documentElement.dataset.theme = next;
-  localStorage.setItem(STORAGE_KEY, next);
+  try {
+    localStorage.setItem(STORAGE_KEY, next);
+  } catch {
+    /* stockage bloqué par le navigateur (navigation privée, protection renforcée) : le thème n'est juste pas mémorisé */
+  }
   window.dispatchEvent(new Event("themechange"));
   return next;
 }

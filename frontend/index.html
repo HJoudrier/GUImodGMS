@@ -6,12 +6,60 @@
     <meta name="color-scheme" content="dark light" />
     <title>GUImodGMS — Paramètres et résultats du modèle</title>
     <link rel="stylesheet" href="/css/styles.css" />
-    <!-- Pose le thème avant le premier affichage pour éviter un flash. -->
+    <!-- Script classique (pas un module) : il doit fonctionner même si le chargement des modules échoue. -->
     <script>
       (function () {
-        var stored = localStorage.getItem("guimodgms-theme");
-        var theme = stored === "light" || stored === "dark" ? stored : (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+        // 1. Thème posé avant le premier affichage (évite un flash). Le stockage peut être bloqué (Firefox en
+        //    navigation privée ou avec protection renforcée) : on retombe alors sur la préférence du système.
+        var theme = "dark";
+        try {
+          var stored = localStorage.getItem("guimodgms-theme");
+          if (stored === "light" || stored === "dark") theme = stored;
+          else if (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches) theme = "light";
+        } catch (error) {
+          if (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches) theme = "light";
+        }
         document.documentElement.dataset.theme = theme;
+
+        // 2. Jamais de page blanche muette : tout échec de démarrage est expliqué à l'écran.
+        var isReported = false;
+        window.guimodgmsReportStartupProblem = function (kind, detail) {
+          if (isReported || document.querySelector(".app-shell")) return;
+          isReported = true;
+          var message;
+          if (window.location.protocol === "file:") {
+            message = "Cette page a été ouverte directement depuis un fichier (file://). Les navigateurs interdisent alors " +
+              "de charger les modules JavaScript, d'où la page blanche. Démarrez le serveur avec « cd backend && python -m guimodgms.main », " +
+              "puis ouvrez http://127.0.0.1:8000 dans le navigateur.";
+          } else if (kind === "module-load") {
+            message = "Le fichier /js/app.js n'a pas pu être chargé (serveur arrêté, mauvaise adresse ou type MIME incorrect). " +
+              "Vérifiez que le serveur Python tourne et ouvrez http://127.0.0.1:8000.";
+          } else if (kind === "runtime") {
+            message = "Une erreur JavaScript a interrompu le démarrage : " + detail;
+          } else {
+            message = "L'application n'a pas démarré après quelques secondes. Ouvrez la console du navigateur (touche F12, onglet Console) pour voir l'erreur.";
+          }
+          var box = document.createElement("div");
+          box.setAttribute("role", "alert");
+          box.style.cssText = "max-width:640px;margin:48px auto;padding:20px 24px;border:2px solid #b91c1c;border-radius:10px;background:#fff;color:#0f172a;font:16px/1.5 system-ui,sans-serif";
+          var heading = document.createElement("strong");
+          heading.textContent = "GUImodGMS n'a pas pu démarrer";
+          var text = document.createElement("p");
+          text.textContent = message;
+          box.appendChild(heading);
+          box.appendChild(text);
+          (document.getElementById("root") || document.body).appendChild(box);
+        };
+        window.addEventListener("error", function (event) {
+          window.guimodgmsReportStartupProblem("runtime", event.message || "erreur inconnue");
+        });
+        window.addEventListener("unhandledrejection", function (event) {
+          window.guimodgmsReportStartupProblem("runtime", String((event.reason && event.reason.message) || event.reason));
+        });
+        // Garde-fou : si le cadre de l'application n'apparaît pas au bout de 4 s, on l'explique.
+        window.addEventListener("load", function () {
+          setTimeout(function () { window.guimodgmsReportStartupProblem("timeout"); }, 4000);
+        });
       })();
     </script>
   </head>
@@ -19,6 +67,6 @@
     <div id="root"></div>
     <noscript>Cette application nécessite JavaScript.</noscript>
     <script src="/vendor/echarts.min.js"></script>
-    <script type="module" src="/js/app.js"></script>
+    <script type="module" src="/js/app.js" onerror="guimodgmsReportStartupProblem('module-load')"></script>
   </body>
 </html>

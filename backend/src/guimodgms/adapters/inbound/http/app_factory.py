@@ -12,6 +12,20 @@ from guimodgms.bootstrap import ApplicationContainer
 from guimodgms.domain.errors import ConflictError, EntityNotFoundError, ValidationFailure
 
 
+# Types MIME imposés pour l'interface statique : `mimetypes` lit parfois le registre du système (Windows) et peut
+# renvoyer « text/plain » pour .js, ce qui fait refuser les modules JavaScript par Firefox comme par Chrome.
+STATIC_MEDIA_TYPES = {
+    ".js": "text/javascript",
+    ".mjs": "text/javascript",
+    ".css": "text/css",
+    ".html": "text/html",
+    ".json": "application/json",
+    ".svg": "image/svg+xml",
+    ".woff2": "font/woff2",
+    ".woff": "font/woff",
+}
+
+
 def create_http_app(container: ApplicationContainer, frontend_directory: Path | None = None) -> FastAPI:
     """Crée l'application web. Si `frontend_directory` contient un index.html, l'interface statique est servie à la racine."""
     app = FastAPI(title="GUImodGMS", version="0.1.0")
@@ -41,7 +55,7 @@ def create_http_app(container: ApplicationContainer, frontend_directory: Path | 
             """Sert un fichier statique s'il existe, sinon la page d'accueil (routage côté navigateur)."""
             candidate_file = (frontend_directory / requested_path).resolve()
             if requested_path and candidate_file.is_file() and frontend_directory.resolve() in candidate_file.parents:
-                return FileResponse(candidate_file)
+                return FileResponse(candidate_file, media_type=STATIC_MEDIA_TYPES.get(candidate_file.suffix.lower()))
             return FileResponse(frontend_directory / "index.html")
 
     return app

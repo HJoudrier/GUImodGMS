@@ -17,6 +17,8 @@ cd backend && pip install -e ".[dev]"
 python -m guimodgms.main                          # http://127.0.0.1:8000
 ```
 
+> **N'ouvrez pas `frontend/index.html` en double-cliquant dessus** (adresse `file://…`) : les navigateurs refusent alors de charger les modules JavaScript et l'API est injoignable. Passez toujours par le serveur : <http://127.0.0.1:8000>. Si le démarrage échoue, un message explique la cause au lieu d'une page blanche ; la console du navigateur (F12) donne le détail.
+
 Au premier lancement, une étude de démonstration (PV + 2 batteries + réseau, 72 pas horaires) est créée.
 `GUIMODGMS_SEED_DEMO=0` désactive ce comportement ; `GUIMODGMS_DATA_DIR` change le dossier des données (défaut `./data`) ; `GUIMODGMS_FRONTEND_DIR` change le dossier de l'interface.
 
