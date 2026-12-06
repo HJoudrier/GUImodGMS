@@ -29,7 +29,7 @@
           var message;
           if (window.location.protocol === "file:") {
             message = "Cette page a été ouverte directement depuis un fichier (file://). Les navigateurs interdisent alors " +
-              "de charger les modules JavaScript, d'où la page blanche. Démarrez le serveur avec « cd backend && python -m guimodgms.main », " +
+              "de charger les modules JavaScript, d'où la page blanche. Dans un terminal, placez-vous dans le dossier backend, lancez « python -m guimodgms.main », " +
               "puis ouvrez http://127.0.0.1:8000 dans le navigateur.";
           } else if (kind === "module-load") {
             message = "Le fichier /js/app.js n'a pas pu être chargé (serveur arrêté, mauvaise adresse ou type MIME incorrect). " +

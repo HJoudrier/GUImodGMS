@@ -12,10 +12,15 @@ Interface web pour **visualiser et éditer les paramètres, séries temporelles 
 
 Aucune compilation ni `npm install` : l'interface est du HTML, CSS et JavaScript pur, servi tel quel par le backend Python.
 
+Une commande par ligne (compatible PowerShell, cmd, bash) :
+
 ```bash
-cd backend && pip install -e ".[dev]"
-python -m guimodgms.main                          # http://127.0.0.1:8000
+cd backend
+pip install -e ".[dev]"
+python -m guimodgms.main
 ```
+
+Puis ouvrir <http://127.0.0.1:8000>. Sous Windows, si `python` n'est pas reconnu, utiliser `py` à la place.
 
 > **N'ouvrez pas `frontend/index.html` en double-cliquant dessus** (adresse `file://…`) : les navigateurs refusent alors de charger les modules JavaScript et l'API est injoignable. Passez toujours par le serveur : <http://127.0.0.1:8000>. Si le démarrage échoue, un message explique la cause au lieu d'une page blanche ; la console du navigateur (F12) donne le détail.
 
@@ -24,7 +29,7 @@ Au premier lancement, une étude de démonstration (PV + 2 batteries + réseau, 
 
 Développement : `uvicorn guimodgms.main:create_app --factory --reload` ; il suffit ensuite de recharger la page après une modification des fichiers de `frontend/`.
 
-Tests : `cd backend && pytest` — `cd frontend && npm test` (runner natif de Node ≥ 20, aucune dépendance à installer).
+Tests : depuis `backend/`, `pytest` ; depuis `frontend/`, `npm test` (runner natif de Node ≥ 20, aucune dépendance à installer).
 
 ## Brancher votre modèle GAMS
 
