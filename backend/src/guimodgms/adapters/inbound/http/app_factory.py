@@ -6,7 +6,6 @@ from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
-from fastapi.staticfiles import StaticFiles
 
 from guimodgms.adapters.inbound.http.routes import build_api_router
 from guimodgms.bootstrap import ApplicationContainer
@@ -14,7 +13,7 @@ from guimodgms.domain.errors import ConflictError, EntityNotFoundError, Validati
 
 
 def create_http_app(container: ApplicationContainer, frontend_directory: Path | None = None) -> FastAPI:
-    """Crée l'application web. Si `frontend_directory` existe, l'interface compilée est servie à la racine."""
+    """Crée l'application web. Si `frontend_directory` contient un index.html, l'interface statique est servie à la racine."""
     app = FastAPI(title="GUImodGMS", version="0.1.0")
 
     @app.exception_handler(EntityNotFoundError)
@@ -37,8 +36,6 @@ def create_http_app(container: ApplicationContainer, frontend_directory: Path | 
     )
 
     if frontend_directory is not None and (frontend_directory / "index.html").is_file():
-        app.mount("/assets", StaticFiles(directory=frontend_directory / "assets"), name="assets")
-
         @app.get("/{requested_path:path}", include_in_schema=False)
         def serve_frontend(requested_path: str) -> FileResponse:
             """Sert un fichier statique s'il existe, sinon la page d'accueil (routage côté navigateur)."""

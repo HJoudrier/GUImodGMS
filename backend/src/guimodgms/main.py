@@ -2,7 +2,7 @@
 
 Variables d'environnement :
 - GUIMODGMS_DATA_DIR      dossier des données (défaut : ./data)
-- GUIMODGMS_FRONTEND_DIR  interface compilée (défaut : ../frontend/dist relatif au dépôt)
+- GUIMODGMS_FRONTEND_DIR  dossier de l'interface statique HTML/CSS/JS (défaut : frontend/ à la racine du dépôt)
 - GUIMODGMS_SEED_DEMO     « 0 » pour ne pas créer l'étude de démonstration au premier lancement
 - GUIMODGMS_HOST / GUIMODGMS_PORT
 """
@@ -23,7 +23,7 @@ from guimodgms.demo_study_seed import seed_demo_study
 def create_app() -> FastAPI:
     """Construit l'application complète (utilisable par `uvicorn guimodgms.main:create_app --factory`)."""
     data_directory = Path(os.environ.get("GUIMODGMS_DATA_DIR", "data")).resolve()
-    default_frontend_directory = Path(__file__).resolve().parents[3] / "frontend" / "dist"
+    default_frontend_directory = Path(__file__).resolve().parents[3] / "frontend"
     frontend_directory = Path(os.environ.get("GUIMODGMS_FRONTEND_DIR", default_frontend_directory))
 
     container = build_application_container(data_directory)

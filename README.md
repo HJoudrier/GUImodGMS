@@ -10,18 +10,19 @@ Interface web pour **visualiser et éditer les paramètres, séries temporelles 
 
 ## Lancer l'application
 
+Aucune compilation ni `npm install` : l'interface est du HTML, CSS et JavaScript pur, servi tel quel par le backend Python.
+
 ```bash
-cd frontend && npm install && npm run build      # compile l'interface
-cd ../backend && pip install -e ".[dev]"
+cd backend && pip install -e ".[dev]"
 python -m guimodgms.main                          # http://127.0.0.1:8000
 ```
 
 Au premier lancement, une étude de démonstration (PV + 2 batteries + réseau, 72 pas horaires) est créée.
-`GUIMODGMS_SEED_DEMO=0` désactive ce comportement ; `GUIMODGMS_DATA_DIR` change le dossier des données (défaut `./data`).
+`GUIMODGMS_SEED_DEMO=0` désactive ce comportement ; `GUIMODGMS_DATA_DIR` change le dossier des données (défaut `./data`) ; `GUIMODGMS_FRONTEND_DIR` change le dossier de l'interface.
 
-Développement : `uvicorn guimodgms.main:create_app --factory --reload` (backend) et `npm run dev` dans `frontend/` (proxy `/api` → port 8000).
+Développement : `uvicorn guimodgms.main:create_app --factory --reload` ; il suffit ensuite de recharger la page après une modification des fichiers de `frontend/`.
 
-Tests : `cd backend && pytest` — `cd frontend && npm test`.
+Tests : `cd backend && pytest` — `cd frontend && npm test` (runner natif de Node ≥ 20, aucune dépendance à installer).
 
 ## Brancher votre modèle GAMS
 
@@ -53,5 +54,23 @@ backend/src/guimodgms/
     outbound/      persistence (SQLite), gams (CLI + fichier .inc), demo (simulation)
   bootstrap.py     racine de composition : seul endroit qui relie ports et adaptateurs
 ```
+
+## Interface (frontend/)
+
+```
+frontend/
+  index.html          page unique ; le routage utilise l'API History (liens /components/…, /runs/…)
+  css/styles.css      jetons de design clair/sombre + composants
+  js/
+    app.js            point d'entrée          router.js   routeur minimal
+    api.js            client HTTP             state.js    structure de l'étude en mémoire
+    chartModel.js     valeurs indexées → courbe / barres / tableau (logique pure, testée)
+    components/       dialogues, graphiques, grille éditable, cartes
+    pages/            vue d'ensemble, ensembles, composant, calculs, résultats
+  vendor/echarts.min.js   graphiques (Apache-2.0), embarqué : fonctionne hors ligne
+  fonts/              Fira Sans / Fira Code (SIL OFL)
+```
+
+Les éléments du DOM sont construits avec une petite fonction `h()` qui n'insère jamais de texte via `innerHTML` (pas d'injection). Les icônes sont des SVG Lucide (ISC) en ligne.
 
 Design visuel : `design-system/guimodgms/MASTER.md` (généré avec le skill ui-ux-pro-max : Fira Sans / Fira Code, thèmes sombre et clair).
