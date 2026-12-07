@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="fr" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark light" />
+    <title>Guide — GUImodGMS</title>
+    <!-- Chemins relatifs : la page reste lisible et stylée même ouverte directement depuis un fichier (file://),
+         c'est-à-dire sans backend. Elle n'utilise aucun module JavaScript. -->
+    <link rel="stylesheet" href="css/styles.css" />
+    <style>
+      .guide-shell { max-width: 1120px; margin: 0 auto; padding: 24px 20px 80px; }
+      .guide-top { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; margin-bottom: 20px; }
+      .guide-brand { font-weight: 600; font-size: 1.1rem; display: flex; gap: 8px; align-items: center; }
+      .guide-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 32px; align-items: start; }
+      .guide-toc { position: sticky; top: 16px; display: flex; flex-direction: column; gap: 2px; font-size: 0.92rem; }
+      .guide-toc a { padding: 6px 10px; border-radius: 8px; color: var(--color-text-muted); text-decoration: none; }
+      .guide-toc a:hover { background: var(--color-surface-raised); color: var(--color-text); }
+      .guide-toc .sub { padding-left: 22px; font-size: 0.85rem; }
+      .guide-content > section { margin-bottom: 40px; scroll-margin-top: 16px; }
+      .guide-content h2 { font-size: 1.35rem; margin: 0 0 12px; padding-bottom: 8px; border-bottom: 1px solid var(--color-border); }
+      .guide-content h3 { font-size: 1.05rem; margin: 24px 0 8px; }
+      .guide-content p, .guide-content li { max-width: 74ch; }
+      .guide-content ul, .guide-content ol { padding-left: 22px; }
+      .guide-content li { margin: 4px 0; }
+      .guide-content code { font-family: var(--font-mono); font-size: 0.86em; background: var(--color-surface-raised); padding: 1px 6px; border-radius: 5px; }
+      .code-block { position: relative; margin: 8px 0 16px; }
+      .code-block .label { font-size: 0.78rem; color: var(--color-text-muted); margin-bottom: 4px; }
+      .code-block pre { margin: 0; padding: 12px 84px 12px 14px; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 8px; overflow-x: auto; font: 0.86rem/1.55 var(--font-mono); }
+      .code-block pre code { background: none; padding: 0; font-size: inherit; }
+      .code-block button { position: absolute; right: 8px; bottom: 8px; min-height: 30px; padding: 0 10px; font-size: 0.8rem; }
+      .code-block .label + pre + button { bottom: 8px; }
+      .two-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+      .callout { padding: 12px 16px; border: 1px solid var(--color-border-strong); border-left-width: 4px; border-radius: 8px; background: var(--color-surface); margin: 12px 0; max-width: 78ch; }
+      .callout.warning { border-left-color: var(--color-warning); }
+      .callout.info { border-left-color: var(--color-info); }
+      .status { display: flex; gap: 10px; align-items: center; padding: 10px 14px; border: 1px solid var(--color-border-strong); border-radius: 8px; background: var(--color-surface); }
+      .status .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--color-warning); flex: none; }
+      .status.up .dot { background: var(--color-accent); }
+      .status.down .dot { background: var(--color-danger); }
+      .guide-content table { border-collapse: collapse; width: 100%; font-size: 0.9rem; margin: 8px 0 16px; }
+      .guide-content th, .guide-content td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--color-border); vertical-align: top; }
+      .guide-content thead th { background: var(--color-surface-raised); }
+      .guide-content .table-scroll { overflow-x: auto; }
+      .skip-link { position: absolute; left: -999px; } .skip-link:focus { left: 8px; top: 8px; z-index: 10; background: var(--color-surface); padding: 8px 12px; }
+      @media (max-width: 860px) { .guide-layout { grid-template-columns: 1fr; } .guide-toc { position: static; flex-direction: row; flex-wrap: wrap; } .guide-toc .sub { display: none; } }
+    </style>
+    <script>
+      (function () {
+        // Thème : même logique que l'application (le stockage peut être bloqué : on retombe sur la préférence système).
+        var theme = "dark";
+        try {
+          var stored = localStorage.getItem("guimodgms-theme");
+          if (stored === "light" || stored === "dark") theme = stored;
+          else if (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches) theme = "light";
+        } catch (error) {
+          if (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches) theme = "light";
+        }
+        document.documentElement.dataset.theme = theme;
+      })();
+    </script>
+  </head>
+  <body style="height:auto">
+    <a class="skip-link" href="#contenu">Aller au contenu</a>
+    <div class="guide-shell">
+      <header class="guide-top">
+        <div class="guide-brand">⚡ GUImodGMS <span class="muted" style="font-weight:400">— guide d'installation et documentation</span></div>
+        <a class="button primary" href="/" id="open-app">Ouvrir l'application</a>
+      </header>
+
+      <div class="status" id="backend-status" role="status" aria-live="polite">
+        <span class="dot" aria-hidden="true"></span>
+        <span id="backend-status-text">Vérification du backend…</span>
+      </div>
+
+      <div class="guide-layout" style="margin-top:24px">
+        <nav class="guide-toc" aria-label="Sommaire">
+          <a href="#demarrage">Démarrage rapide</a>
+          <a class="sub" href="#prerequis">Prérequis</a>
+          <a class="sub" href="#installation">Installation</a>
+          <a class="sub" href="#lancement">Lancer le backend</a>
+          <a class="sub" href="#options">Options</a>
+          <a href="#depannage">Dépannage</a>
+          <a href="#documentation">Documentation</a>
+          <a class="sub" href="#concepts">Concepts</a>
+          <a class="sub" href="#pas-a-pas">Pas à pas</a>
+          <a class="sub" href="#gams">Brancher GAMS</a>
+          <a class="sub" href="#echanges">XML et GDX</a>
+          <a class="sub" href="#donnees">Données et sauvegarde</a>
+          <a class="sub" href="#api">API REST</a>
+          <a class="sub" href="#architecture">Architecture</a>
+          <a class="sub" href="#limites">Limites connues</a>
+        </nav>
+
+        <main class="guide-content" id="contenu">
+          <section id="demarrage">
+            <h2>Démarrage rapide</h2>
+            <p>
+              GUImodGMS se compose d'une <strong>interface web</strong> (cette page et l'application : HTML, CSS, JavaScript, rien à compiler) et d'un
+              <strong>backend Python</strong> qui stocke l'étude, lit et écrit les fichiers, et lance les calculs. L'interface ne fonctionne que
+              si le backend tourne : le plus simple est de le laisser ouvert dans un terminal pendant que vous travaillez.
+            </p>
+
+            <h3 id="prerequis">1. Prérequis</h3>
+            <ul>
+              <li><strong>Python 3.11 ou plus récent</strong> (<a href="https://www.python.org/downloads/" rel="noopener">python.org</a>). Sous Windows, cochez « Add python.exe to PATH » à l'installation ; sinon utilisez la commande <code>py</code> partout où ce guide écrit <code>python</code>.</li>
+              <li>Un navigateur récent (Firefox, Chrome, Edge). Aucun Node.js ni npm n'est nécessaire.</li>
+              <li><em>Facultatif</em> : GAMS, pour lancer votre vrai modèle (sans lui, le mode « Démonstration » fonctionne) ; la bibliothèque GAMS Transfer pour lire/écrire des fichiers GDX (voir plus bas).</li>
+            </ul>
+
+            <h3 id="installation">2. Installation</h3>
+            <p>Dans un terminal, placez-vous à la racine du projet puis dans le dossier <code>backend</code>. Une commande par ligne.</p>
+            <div class="two-columns">
+              <div class="code-block">
+                <div class="label">Windows (PowerShell)</div>
+                <pre><code>cd backend
+py -m venv .venv
+.venv\Scripts\Activate.ps1
+py -m pip install -e ".[dev]"</code></pre>
+                <button type="button" class="button" data-copy>Copier</button>
+              </div>
+              <div class="code-block">
+                <div class="label">macOS / Linux</div>
+                <pre><code>cd backend
+python3 -m venv .venv
+source .venv/bin/activate
+python3 -m pip install -e ".[dev]"</code></pre>
+                <button type="button" class="button" data-copy>Copier</button>
+              </div>
+            </div>
+            <p>L'environnement virtuel (<code>.venv</code>) est recommandé mais facultatif : il évite de mélanger les dépendances avec le reste de votre Python. Les lignes <code>venv</code> et <code>Activate</code> ne se font qu'une fois ; en revanche l'activation est à refaire dans chaque nouveau terminal.</p>
+            <div class="callout warning">
+              <strong>PowerShell bloque <code>Activate.ps1</code> ?</strong> Exécutez une fois
+              <code>Set-ExecutionPolicy -Scope CurrentUser RemoteSigned</code>, ou sautez l'environnement virtuel.
+              N'utilisez pas <code>&amp;&amp;</code> dans PowerShell 5 : tapez les commandes une par une.
+            </div>
+            <p><strong>Fichiers GDX (facultatif)</strong> : ajoutez la bibliothèque officielle GAMS Transfer (aucune licence GAMS requise).</p>
+            <div class="code-block">
+              <div class="label">À la place de la dernière commande ci-dessus, ou en plus</div>
+              <pre><code>py -m pip install -e ".[dev,gdx]"</code></pre>
+              <button type="button" class="button" data-copy>Copier</button>
+            </div>
+            <p>Elle a besoin d'un dossier système GAMS : celui de votre installation GAMS (chemin renseigné dans l'onglet Calculs, ou <code>gams</code> dans le PATH). Sans GAMS installé : <code>py -m pip install gamspy_base</code>.</p>
+
+            <h3 id="lancement">3. Lancer le backend</h3>
+            <div class="two-columns">
+              <div class="code-block">
+                <div class="label">Windows (PowerShell), depuis backend</div>
+                <pre><code>py -m guimodgms.main</code></pre>
+                <button type="button" class="button" data-copy>Copier</button>
+              </div>
+              <div class="code-block">
+                <div class="label">macOS / Linux, depuis backend</div>
+                <pre><code>python3 -m guimodgms.main</code></pre>
+                <button type="button" class="button" data-copy>Copier</button>
+              </div>
+            </div>
+            <p>
+              Le terminal affiche « Uvicorn running on http://127.0.0.1:8000 ». Ouvrez alors
+              <a href="http://127.0.0.1:8000" id="app-link"><strong>http://127.0.0.1:8000</strong></a> dans le navigateur.
+              Pour arrêter le backend : <code>Ctrl + C</code> dans ce terminal. Au premier lancement, une étude de démonstration (PV, 2 batteries, réseau, 72 pas horaires) est créée.
+            </p>
+            <div class="callout warning">
+              <strong>N'ouvrez pas <code>index.html</code> en double-cliquant dessus</strong> (adresse <code>file://…</code>) : les navigateurs refusent de charger les modules JavaScript
+              et l'API est injoignable, d'où une page vide ou ce guide seul. Passez toujours par l'adresse du backend.
+            </div>
+
+            <h3 id="options">4. Options (variables d'environnement)</h3>
+            <div class="table-scroll"><table>
+              <thead><tr><th>Variable</th><th>Rôle</th><th>Défaut</th></tr></thead>
+              <tbody>
+                <tr><td><code>GUIMODGMS_PORT</code></td><td>Port du serveur</td><td><code>8000</code></td></tr>
+                <tr><td><code>GUIMODGMS_HOST</code></td><td>Adresse d'écoute (<code>0.0.0.0</code> pour y accéder depuis un autre poste ; à éviter sur un réseau non fiable : il n'y a pas d'authentification)</td><td><code>127.0.0.1</code></td></tr>
+                <tr><td><code>GUIMODGMS_DATA_DIR</code></td><td>Dossier des données (base SQLite et dossier des calculs)</td><td><code>./data</code></td></tr>
+                <tr><td><code>GUIMODGMS_SEED_DEMO</code></td><td><code>0</code> : ne pas créer l'étude de démonstration</td><td><code>1</code></td></tr>
+                <tr><td><code>GUIMODGMS_FRONTEND_DIR</code></td><td>Dossier de l'interface à servir</td><td><code>frontend/</code> du dépôt</td></tr>
+              </tbody>
+            </table></div>
+            <div class="two-columns">
+              <div class="code-block">
+                <div class="label">PowerShell : changer le port</div>
+                <pre><code>$env:GUIMODGMS_PORT = "8080"
+py -m guimodgms.main</code></pre>
+                <button type="button" class="button" data-copy>Copier</button>
+              </div>
+              <div class="code-block">
+                <div class="label">macOS / Linux : changer le port</div>
+                <pre><code>GUIMODGMS_PORT=8080 python3 -m guimodgms.main</code></pre>
+                <button type="button" class="button" data-copy>Copier</button>
+              </div>
+            </div>
+            <p>Développement : <code>uvicorn guimodgms.main:create_app --factory --reload</code> relance le serveur à chaque modification du Python ; pour l'interface, un simple rechargement de la page suffit. Tests : <code>pytest</code> dans <code>backend/</code>, <code>npm test</code> dans <code>frontend/</code> (Node ≥ 20).</p>
+          </section>
+
+          <section id="depannage">
+            <h2>Dépannage</h2>
+            <div class="table-scroll"><table>
+              <thead><tr><th>Symptôme</th><th>Cause probable et solution</th></tr></thead>
+              <tbody>
+                <tr><td>Bandeau « Le backend ne répond pas » dans l'application</td><td>Le serveur est arrêté ou a planté. Relancez-le (section 3) : l'application se reconnecte seule, sans perdre la page en cours.</td></tr>
+                <tr><td>Page vide, ou ce guide à la place de l'application</td><td>La page a été ouverte en <code>file://</code>. Lancez le backend et ouvrez <code>http://127.0.0.1:8000</code>.</td></tr>
+                <tr><td><code>pip</code> ou <code>python</code> « n'est pas reconnu » (Windows)</td><td>Utilisez <code>py -m pip …</code> et <code>py -m guimodgms.main</code>, ou réinstallez Python en cochant « Add python.exe to PATH ».</td></tr>
+                <tr><td><code>Address already in use</code> / <code>WinError 10048</code></td><td>Le port 8000 est pris (un backend déjà lancé ?). Fermez l'autre fenêtre, ou changez de port avec <code>GUIMODGMS_PORT</code>.</td></tr>
+                <tr><td><code>No module named guimodgms</code></td><td>L'installation n'a pas été faite dans cet environnement : activez le <code>.venv</code> puis relancez <code>py -m pip install -e ".[dev]"</code> depuis <code>backend/</code>.</td></tr>
+                <tr><td>Import/export GDX : « Bibliothèque GAMS Transfer introuvable » ou « Aucune installation GAMS utilisable »</td><td>Installez l'option <code>gdx</code> (section 2) et vérifiez le chemin de GAMS dans l'onglet Calculs, ou installez <code>gamspy_base</code>.</td></tr>
+                <tr><td>Le calcul GAMS échoue</td><td>Ouvrez le calcul dans la page Calculs : le journal d'exécution contient la sortie de GAMS. Vérifiez les chemins (<code>gams</code>, <code>gdxdump</code>, modèle <code>.gms</code>) et les deux lignes d'inclusion (section « Brancher GAMS »).</td></tr>
+                <tr><td>Repartir de zéro</td><td>Arrêtez le backend puis supprimez le dossier des données (<code>backend/data</code> par défaut).</td></tr>
+              </tbody>
+            </table></div>
+          </section>
+
+          <section id="documentation">
+            <h2>Documentation</h2>
+
+            <h3 id="concepts">Concepts</h3>
+            <ul>
+              <li><strong>Ensemble</strong> : liste d'éléments (pas de temps, unités, scénarios…). Un <em>sous-ensemble</em> a un ensemble parent et ne contient que des éléments du parent. Un ensemble marqué <em>axe de temps</em> fait tracer les séries en courbes. Sans parent, un ensemble est défini sur l'<em>ensemble universel</em>. Un <em>ensemble multidimensionnel</em> (ex. <code>map(i,j)</code>) est une liste de n-uplets d'éléments de plusieurs ensembles ; il ne sert pas de dimension aux paramètres.</li>
+              <li><strong>Paramètre</strong> : donnée d'entrée du modèle, avec unité et valeur par défaut éventuelle. Il est défini sur 0 ensemble (<em>scalaire</em>), 1 ensemble (une valeur par élément, ou une série temporelle si c'est un axe de temps) ou plusieurs ensembles (tableau).</li>
+              <li><strong>Composant</strong> : simple regroupement de paramètres et de sorties qui agissent sur un même périmètre (une batterie, le réseau…). Un composant peut avoir des <strong>sous-composants</strong> (facultatif) : par exemple « Batteries » dans « Stockage ».</li>
+              <li><strong>Sortie</strong> : résultat que l'on relit après un calcul (paramètre ou variable GAMS), rattaché à un composant.</li>
+              <li><strong>Calcul</strong> : exécution du modèle avec les valeurs actuelles ; l'historique et les résultats de chaque calcul sont conservés.</li>
+            </ul>
+            <div class="callout info">Rien n'est écrit en dur : ensembles, paramètres, composants et sorties se définissent dans l'application. Leurs <strong>noms doivent être identiques aux symboles GAMS</strong> (lettre puis lettres, chiffres ou « _ », 63 caractères maximum). Un même nom ne peut pas être à la fois un ensemble, un paramètre et une sortie.</div>
+
+            <h3 id="pas-a-pas">Pas à pas</h3>
+            <ol>
+              <li><strong>Ensembles</strong> (menu « Ensembles ») : créez par exemple <code>t</code> (cochez « axe de temps », générez <code>t01…t24</code> avec la séquence) et <code>batteries</code>.</li>
+              <li><strong>Composant</strong> (vue d'ensemble → « Nouveau composant »), puis éventuellement « Ajouter un sous-composant » depuis sa page.</li>
+              <li><strong>Paramètres</strong> (page du composant → « Ajouter un paramètre ») : choisissez le nom, l'unité et les ensembles de définition. Les dimensions ne peuvent plus être modifiées ensuite.</li>
+              <li><strong>Valeurs</strong> : saisie directe, ou « Importer » un CSV (ou collez depuis un tableur), ou « Transformer » (multiplier par un facteur, mettre une valeur constante). Les séries temporelles sont tracées et on peut zoomer, empiler ou afficher le tableau.</li>
+              <li><strong>Sorties</strong> (onglet « Sorties » du composant → « Déclarer une sortie ») avec leurs dimensions.</li>
+              <li><strong>Calcul</strong> (menu « Calculs ») : choisissez le mode (Démonstration ou GAMS), nommez et lancez ; les sorties se consultent dans l'onglet « Sorties » des composants, calcul par calcul.</li>
+            </ol>
+            <h3>Formats CSV acceptés pour les valeurs</h3>
+            <ul>
+              <li><strong>Long</strong> : colonnes = noms des ensembles du paramètre puis <code>value</code> (une ligne par valeur).</li>
+              <li><strong>Large</strong> (2 dimensions) : première colonne = ensemble des lignes, en-têtes = éléments de l'autre ensemble.</li>
+              <li><strong>Une colonne</strong> (1 dimension) : une valeur par élément, dans l'ordre de l'ensemble ; ou paires « élément ; valeur ».</li>
+              <li><strong>Scalaire</strong> : une seule cellule.</li>
+            </ul>
+            <p>Le séparateur (tabulation, point-virgule, virgule) est détecté ; la virgule décimale est acceptée quand le séparateur n'est pas la virgule.</p>
+
+            <h3 id="gams">Brancher GAMS</h3>
+            <p>Dans « Calculs », choisissez le mode « GAMS » et renseignez le chemin du fichier <code>.gms</code> (et ceux de <code>gams</code> et <code>gdxdump</code> s'ils ne sont pas dans le PATH). Ajoutez <strong>une seule fois</strong> à votre modèle :</p>
+            <div class="code-block">
+              <pre><code>$if not set interface_data    $abort "interface_data non défini"
+$include "%interface_data%"     * ensembles et paramètres envoyés par l'interface
+* ... votre modèle existant ...
+execute_unload "%interface_results%", sortie_1, sortie_2;</code></pre>
+              <button type="button" class="button" data-copy>Copier</button>
+            </div>
+            <p>L'application génère un fichier <code>interface_data.inc</code> (ensembles puis paramètres) pour chaque calcul, lance GAMS avec <code>--interface_data=…</code> et <code>--interface_results=…</code>, puis relit les sorties avec <code>gdxdump … format=csv</code> (colonne <code>Val</code> pour un paramètre, <code>Level</code> pour une variable). « Voir le fichier d'entrée » (page Calculs) montre le texte généré sans lancer de calcul.</p>
+
+            <h3 id="echanges">Échanges de fichiers : XML et GDX</h3>
+            <ul>
+              <li><strong>Composant XML</strong> : page du composant → « Exporter (XML) » (avec ou sans valeurs, sous-composants inclus) ; vue d'ensemble → « Importer un composant (XML) ». L'aperçu indique pour chaque élément s'il est nouveau, identique, différent ou en conflit ; en cas de différence, choisissez « conserver l'existant » ou « remplacer ». Tout est vérifié avant la première écriture.</li>
+              <li><strong>GDX, produire</strong> : vue d'ensemble → « Exporter en GDX » : tous les ensembles et paramètres, plus les sorties d'un calcul au choix (écrites comme variables).</li>
+              <li><strong>GDX, lire</strong> : « Importer un GDX » liste le contenu du fichier ; vous cochez les ensembles, paramètres et variables voulus, choisissez leur rôle (entrée ou sortie) et leur composant d'accueil (existant ou à créer, sous-composant possible), puis un aperçu valide avant l'import. Les variables importées comme sorties gardent leurs valeurs dans un calcul « Import GDX ». Un ensemble dont le domaine dans le fichier est lui-même, cyclique ou introuvable est défini sur l'ensemble universel (la case « Univers » force ce choix). Les ensembles multidimensionnels sont importés avec leurs n-uplets. Non importés : équations, ensembles sans dimension.</li>
+            </ul>
+
+            <h3 id="donnees">Données et sauvegarde</h3>
+            <p>Tout est dans le dossier des données (<code>backend/data</code> par défaut) : <code>study.sqlite3</code> (structure, valeurs, historique et résultats) et <code>runs/&lt;identifiant&gt;/</code> (fichiers de chaque calcul GAMS). Pour sauvegarder ou déplacer l'étude, arrêtez le backend et copiez ce dossier. Pour partager une partie de l'étude, utilisez les exports XML.</p>
+
+            <h3 id="api">API REST</h3>
+            <p>Une fois le backend lancé, la documentation interactive de l'API est sur <a href="/docs">/docs</a> (Swagger). Principaux points d'entrée :</p>
+            <div class="table-scroll"><table>
+              <thead><tr><th>Méthode et chemin</th><th>Rôle</th></tr></thead>
+              <tbody>
+                <tr><td><code>GET /api/health</code></td><td>Le backend répond-il ?</td></tr>
+                <tr><td><code>GET /api/study</code></td><td>Ensembles, composants, paramètres et sorties</td></tr>
+                <tr><td><code>POST/PUT/DELETE /api/sets, /components, /parameters, /outputs</code></td><td>Définir la structure</td></tr>
+                <tr><td><code>GET/PUT /api/parameters/{nom}/values</code></td><td>Lire / remplacer les valeurs ; <code>…/values/import-csv</code> pour un CSV</td></tr>
+                <tr><td><code>GET/PUT /api/run-settings</code>, <code>GET /api/model-input-preview</code></td><td>Réglages de calcul, aperçu du fichier d'entrée GAMS</td></tr>
+                <tr><td><code>POST /api/runs</code>, <code>GET /api/runs</code>, <code>GET /api/runs/{id}/outputs/{sortie}</code></td><td>Lancer un calcul, historique, résultats</td></tr>
+                <tr><td><code>GET /api/components/{nom}/export</code>, <code>POST /api/components/import[/preview]</code></td><td>Échange XML</td></tr>
+                <tr><td><code>GET /api/gdx/export</code>, <code>POST /api/gdx/inspect</code>, <code>POST /api/gdx/import[/preview]</code></td><td>Échange GDX</td></tr>
+              </tbody>
+            </table></div>
+
+            <h3 id="architecture">Architecture</h3>
+            <p>Le backend suit une architecture hexagonale : le cœur métier ne dépend ni de la base, ni de GAMS, ni du web.</p>
+            <div class="code-block">
+              <pre><code>backend/src/guimodgms/
+  domain/          entités et règles de validation
+  application/     ports (interfaces) et cas d'usage
+  adapters/
+    inbound/http/  API REST FastAPI et service de l'interface
+    outbound/      persistence (SQLite), gams (CLI + .inc), demo, xml, gdx
+  bootstrap.py     racine de composition : relie ports et adaptateurs
+frontend/          HTML, CSS, JavaScript purs (modules ES, routeur History)</code></pre>
+            </div>
+
+            <h3 id="limites">Limites connues</h3>
+            <ul>
+              <li>L'intégration GAMS n'a pas été testée avec un vrai GAMS : le premier essai peut demander des ajustements (le journal d'exécution aide).</li>
+              <li>Le mode « Démonstration » est une règle de dispatch gloutonne, <strong>pas</strong> une optimisation.</li>
+              <li>Application pour un seul utilisateur, sans authentification : ne l'exposez pas sur un réseau non fiable.</li>
+            </ul>
+          </section>
+        </main>
+      </div>
+    </div>
+
+    <script>
+      // Script classique, sans module : fonctionne aussi hors serveur (file://).
+      (function () {
+        var statusBox = document.getElementById("backend-status");
+        var statusText = document.getElementById("backend-status-text");
+        var isFile = window.location.protocol === "file:";
+        // Hors serveur (file://), les liens vers l'application pointent vers l'adresse par défaut du backend.
+        var base = isFile ? "http://127.0.0.1:8000" : "";
+        document.getElementById("open-app").setAttribute("href", base + "/");
+        document.getElementById("app-link").setAttribute("href", base || "http://127.0.0.1:8000");
+
+        function setStatus(kind, text) {
+          statusBox.className = "status " + kind;
+          statusText.textContent = text;
+        }
+        function checkBackend() {
+          fetch(base + "/api/health", { cache: "no-store" })
+            .then(function (response) { return response.ok ? response.json() : Promise.reject(new Error("HTTP " + response.status)); })
+            .then(function (body) {
+              if (body && body.status === "ok") setStatus("up", "Backend actif : l'application est utilisable.");
+              else throw new Error("réponse inattendue");
+            })
+            .catch(function () {
+              setStatus("down", "Backend inactif" + (isFile ? " (ou page ouverte en file://)" : "") + " : suivez la section « Démarrage rapide » ci-dessous, puis rechargez cette page.");
+            });
+        }
+        checkBackend();
+        setInterval(checkBackend, 5000);
+
+        // Boutons « Copier » des blocs de code.
+        Array.prototype.forEach.call(document.querySelectorAll("[data-copy]"), function (button) {
+          button.addEventListener("click", function () {
+            var text = button.parentNode.querySelector("pre").textContent;
+            var done = function () { button.textContent = "Copié ✓"; setTimeout(function () { button.textContent = "Copier"; }, 1500); };
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              navigator.clipboard.writeText(text).then(done, function () { window.getSelection().selectAllChildren(button.parentNode.querySelector("pre")); });
+            } else {
+              window.getSelection().selectAllChildren(button.parentNode.querySelector("pre"));
+            }
+          });
+        });
+      })();
+    </script>
+  </body>
+</html>

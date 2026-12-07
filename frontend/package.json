@@ -1,0 +1,10 @@
+{
+  "name": "guimodgms-frontend",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Interface HTML/CSS/JS pur : aucune dépendance, aucune étape de compilation.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test \"tests/*.test.mjs\""
+  }
+}
