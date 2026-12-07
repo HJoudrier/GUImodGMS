@@ -7,6 +7,7 @@ import { icon } from "../icons.js";
 import { createOutputCard, createParameterCard } from "../components/cards.js";
 import { openComponentDialog } from "../components/componentDialog.js";
 import { openCurveDialog } from "../components/curveDialog.js";
+import { openRunPickerDialog } from "../components/runPicker.js";
 import { createCurveView } from "../components/curveView.js";
 import { openExportDialog } from "../components/componentExchangeDialogs.js";
 import { openDefinitionDialog } from "../components/definitionDialog.js";
@@ -42,6 +43,11 @@ export async function mountComponentPage(outlet, { params, query }) {
   const latestSucceededRun = runs.find((run) => run.status === "succeeded");
   const selectedRunId = query.get("run") ?? latestSucceededRun?.run_id;
 
+  // Calculs superposés dans les courbes : le calcul choisi + ceux de « compare » (identifiants séparés par des virgules).
+  const compareIds = (query.get("compare") ?? "").split(",").filter((id) => id && id !== selectedRunId && runs.some((run) => run.run_id === id && run.status === "succeeded"));
+  const showDelta = query.get("delta") === "1" && compareIds.length > 0;
+  const curveRuns = [selectedRunId, ...compareIds].map((id) => runs.find((run) => run.run_id === id)).filter(Boolean).map((run) => ({ run_id: run.run_id, label: run.label }));
+
   /** Change l'onglet ou le calcul sélectionné en gardant l'autre paramètre d'URL. */
   const updateUrl = (changes) => {
     const next = new URLSearchParams(query);
@@ -69,13 +75,22 @@ export async function mountComponentPage(outlet, { params, query }) {
   const defaultComponentForCurves = isUnassigned ? null : componentName;
   const curvesPanel = h("section", { id: "panel-curves", role: "tabpanel", "aria-labelledby": "tab-curves", class: "stack-lg" },
     h("div", { class: "page-actions between" },
-      runSelect(runs, selectedRunId, (runId) => updateUrl({ run: runId, tab: "curves" })),
+      h("div", { class: "inline-actions", style: { alignItems: "flex-end" } },
+        runSelect(runs, selectedRunId, (runId) => updateUrl({ run: runId, tab: "curves", compare: "" })),
+        h("button", { type: "button", class: "button", disabled: !selectedRunId, onClick: () => openRunPickerDialog({
+          title: "Comparer des calculs sur les courbes", fixedId: selectedRunId, selectedIds: compareIds, runs,
+          description: "Les grandeurs « sortie » de chaque courbe sont tracées une fois par calcul coché ; les paramètres une seule fois.",
+          onApply: (ids) => updateUrl({ compare: ids.join(","), tab: "curves", ...(ids.length === 0 ? { delta: "" } : {}) }),
+        }) }, icon("gitCompare", 16), compareIds.length > 0 ? ` Comparaison (${compareIds.length + 1} calculs)` : " Comparer des calculs")),
       h("div", { class: "inline-actions" },
         h("button", { type: "button", class: "button primary", onClick: () => openCurveDialog({ mode: "xy", componentName: defaultComponentForCurves, runId: selectedRunId ?? null }) }, icon("plus", 16), " Nouvelle courbe"),
         h("button", { type: "button", class: "button", onClick: () => openCurveDialog({ mode: "surface", componentName: defaultComponentForCurves, runId: selectedRunId ?? null }) }, icon("plus", 16), " Nouvelle surface"))),
+    compareIds.length > 0 ? h("label", { class: "checkbox-row", for: "curve-delta" },
+      h("input", { type: "checkbox", id: "curve-delta", checked: showDelta, onChange: (event) => updateUrl({ delta: event.target.checked ? "1" : "", tab: "curves" }) }),
+      `Tracer l'écart des sorties avec « ${curveRuns[0]?.label} » (le calcul choisi ci-dessus sert de référence)`) : null,
     curves.length === 0
       ? emptyState({ title: "Aucune courbe personnalisée", description: "Tracez une ou plusieurs grandeurs (paramètres ou sorties) en fonction d'un ensemble ou d'une autre grandeur, ou une surface en fonction de deux axes." })
-      : curves.map((curve) => createCurveCard(curve, selectedRunId, scope)));
+      : curves.map((curve) => createCurveCard(curve, selectedRunId, scope, curveRuns, showDelta)));
 
   const subComponents = isUnassigned ? [] : childComponents(study.components, componentName);
   const countOwn = (items, name) => items.filter((item) => item.component_name === name).length;
@@ -117,12 +132,12 @@ export async function mountComponentPage(outlet, { params, query }) {
 }
 
 /** Carte d'une courbe personnalisée : titre, actions, sélecteur de type de tracé (enregistré immédiatement) et graphique. */
-function createCurveCard(curve, runId, scope) {
+function createCurveCard(curve, runId, scope, curveRuns, showDelta) {
   const titleId = `curve-${curve.curve_id}`;
   let current = curve;
   const errorBox = createErrorBox();
   const view = createCurveView({
-    curve, runId,
+    curve, runId, runs: curveRuns, deltaAgainstFirst: showDelta,
     onChartTypeChange: async (chartType) => {
       const previous = current;
       errorBox.clear();

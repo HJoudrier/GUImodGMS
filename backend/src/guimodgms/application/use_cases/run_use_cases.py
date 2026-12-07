@@ -18,6 +18,7 @@ from guimodgms.application.ports.repositories import (
     StructureRepository,
 )
 from guimodgms.application.snapshot import build_study_snapshot
+from guimodgms.application.use_cases.scenario_use_cases import ScenarioUseCases
 from guimodgms.domain.entities import (
     IndexedValues,
     OutputDefinition,
@@ -41,6 +42,7 @@ class RunUseCases:
         model_input_renderer: ModelInputRenderer,
         background_executor: Executor,
         runs_directory: Path,
+        scenario_use_cases: ScenarioUseCases,
     ) -> None:
         self._structure_repository = structure_repository
         self._value_repository = value_repository
@@ -50,6 +52,7 @@ class RunUseCases:
         self._model_input_renderer = model_input_renderer
         self._background_executor = background_executor
         self._runs_directory = runs_directory
+        self._scenario_use_cases = scenario_use_cases
 
     # ------------------------------------------------------------------ réglages
 
@@ -73,21 +76,30 @@ class RunUseCases:
         snapshot = build_study_snapshot(self._structure_repository, self._value_repository)
         return self._model_input_renderer.render(snapshot)
 
-    def start_run(self, label: str) -> RunRecord:
-        """Crée l'enregistrement d'un calcul « en cours » et le soumet à l'exécution en arrière-plan."""
+    def start_run(self, label: str, scenario_id: str | None = None) -> RunRecord:
+        """Crée l'enregistrement d'un calcul « en cours » et le soumet à l'exécution en arrière-plan.
+
+        Avec `scenario_id`, le calcul utilise les valeurs de ce scénario (les valeurs actuelles ne sont pas modifiées).
+        """
         settings = self._settings_repository.load_run_settings()
         if settings.runner_kind not in self._runners_by_kind:
             raise ValidationFailure(f"Type d'exécution inconnu « {settings.runner_kind} ».")
+        scenario, scenario_values = (None, None)
+        if scenario_id:
+            scenario, scenario_values = self._scenario_use_cases.load_validated_values(scenario_id)
+        default_label = scenario.label if scenario else f"Calcul du {datetime.now().strftime('%d/%m/%Y %H:%M')}"
         run_record = RunRecord(
             run_id=uuid.uuid4().hex[:12],
-            label=label.strip() or f"Calcul du {datetime.now().strftime('%d/%m/%Y %H:%M')}",
+            label=label.strip() or default_label,
+            scenario_id=scenario.scenario_id if scenario else None,
+            scenario_label=scenario.label if scenario else "",
             status=RunStatus.RUNNING,
             runner_kind=settings.runner_kind,
             created_at=datetime.now(timezone.utc),
         )
         self._run_repository.save_run(run_record)
         # On fige l'étude MAINTENANT : modifier un paramètre pendant le calcul ne doit pas le perturber.
-        snapshot = build_study_snapshot(self._structure_repository, self._value_repository)
+        snapshot = build_study_snapshot(self._structure_repository, self._value_repository, scenario_values)
         self._background_executor.submit(self._execute_run, run_record, settings, snapshot)
         return run_record
 

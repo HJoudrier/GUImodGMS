@@ -86,6 +86,7 @@
           <a class="sub" href="#pas-a-pas">Pas à pas</a>
           <a class="sub" href="#gams">Brancher GAMS</a>
           <a class="sub" href="#echanges">XML et GDX</a>
+          <a class="sub" href="#scenarios">Scénarios et comparaison</a>
           <a class="sub" href="#donnees">Données et sauvegarde</a>
           <a class="sub" href="#api">API REST</a>
           <a class="sub" href="#architecture">Architecture</a>
@@ -259,6 +260,14 @@ execute_unload "%interface_results%", sortie_1, sortie_2;</code></pre>
               <li><strong>GDX, lire</strong> : « Importer un GDX » liste le contenu du fichier ; vous cochez les ensembles, paramètres et variables voulus, choisissez leur rôle (entrée ou sortie) et leur composant d'accueil (existant ou à créer, sous-composant possible), puis un aperçu valide avant l'import. Les variables importées comme sorties gardent leurs valeurs dans un calcul « Import GDX ». Un ensemble dont le domaine dans le fichier est lui-même, cyclique ou introuvable est défini sur l'ensemble universel (la case « Univers » force ce choix). Les ensembles multidimensionnels sont importés avec leurs n-uplets. Non importés : équations, ensembles sans dimension. Pour regrouper vite, filtrez la liste par texte, par <strong>ensemble sur lequel les paramètres sont définis</strong> ou par nature, puis « Cocher les symboles affichés », choisissez un composant et « Appliquer aux symboles cochés affichés ».</li>
             </ul>
 
+            <h3 id="scenarios">Scénarios et comparaison</h3>
+            <ul>
+              <li><strong>Scénario</strong> : un jeu complet de valeurs de paramètres, nommé. Page « Scénarios » → « Enregistrer les valeurs actuelles ». On peut le renommer, le dupliquer, le mettre à jour depuis les valeurs actuelles, l'appliquer aux valeurs actuelles (après confirmation) ou le comparer à un autre.</li>
+              <li><strong>Lancer avec un scénario</strong> : bouton « Lancer un calcul » du scénario, ou liste « Valeurs utilisées » de la page Calculs. Les valeurs actuelles ne sont pas modifiées ; le calcul garde le nom du scénario.</li>
+              <li><strong>Comparaison</strong> : cochez des calculs dans l'historique puis « Comparer la sélection » (ou menu « Comparaison »). Le premier calcul est la référence : valeurs d'entrée qui diffèrent, indicateurs avec écarts en valeur et en %, sorties superposées ou en écart. Les entrées ne sont comparables que pour les calculs lancés avec un scénario.</li>
+              <li><strong>Courbes d'un composant</strong> : « Comparer des calculs » superpose les sorties de plusieurs calculs sur vos courbes personnalisées.</li>
+            </ul>
+
             <h3 id="donnees">Données et sauvegarde</h3>
             <p>Tout est dans le dossier des données (<code>backend/data</code> par défaut) : <code>study.sqlite3</code> (structure, valeurs, historique et résultats) et <code>runs/&lt;identifiant&gt;/</code> (fichiers de chaque calcul GAMS). Pour sauvegarder ou déplacer l'étude, arrêtez le backend et copiez ce dossier. Pour partager une partie de l'étude, utilisez les exports XML. Pour enregistrer <strong>tout le projet</strong> dans un fichier (ensembles, composants, paramètres, sorties, courbes, valeurs et, en option, historique des calculs), utilisez « Enregistrer le projet » sur la vue d'ensemble ; « Charger un projet » le relit en <strong>remplaçant</strong> le projet courant (aperçu et confirmation d'abord, fichier invalide = rien ne change, refusé pendant un calcul). Les réglages de calcul ne sont pas inclus.</p>
 
@@ -275,6 +284,7 @@ execute_unload "%interface_results%", sortie_1, sortie_2;</code></pre>
                 <tr><td><code>POST /api/runs</code>, <code>GET /api/runs</code>, <code>GET /api/runs/{id}/outputs/{sortie}</code></td><td>Lancer un calcul, historique, résultats</td></tr>
                 <tr><td><code>GET /api/components/{nom}/export</code>, <code>POST /api/components/import[/preview]</code></td><td>Échange XML</td></tr>
                 <tr><td><code>POST /api/curves</code>, <code>PUT/DELETE /api/curves/{id}</code></td><td>Courbes personnalisées (lues avec <code>GET /api/study</code>)</td></tr>
+                <tr><td><code>/api/scenarios</code> (GET, POST, PUT, DELETE, <code>/duplicate</code>, <code>/apply</code>, <code>/differences</code>)</td><td>Scénarios : jeux de valeurs nommés, comparaison</td></tr>
                 <tr><td><code>GET /api/project/export</code>, <code>POST /api/project/import[/preview]</code></td><td>Enregistrer / charger tout le projet (JSON)</td></tr>
                 <tr><td><code>GET /api/gdx/export</code>, <code>POST /api/gdx/inspect</code>, <code>POST /api/gdx/import[/preview]</code></td><td>Échange GDX</td></tr>
               </tbody>

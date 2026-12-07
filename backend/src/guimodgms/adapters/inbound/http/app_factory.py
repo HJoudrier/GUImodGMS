@@ -58,6 +58,7 @@ def create_http_app(container: ApplicationContainer, frontend_directory: Path | 
             container.component_exchange_use_cases,
             container.gdx_exchange_use_cases,
             container.project_exchange_use_cases,
+            container.scenario_use_cases,
         )
     )
 

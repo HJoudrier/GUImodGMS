@@ -13,6 +13,7 @@ from guimodgms.domain.entities import (
     ProjectContent,
     RunRecord,
     RunSettings,
+    ScenarioDefinition,
     SetDefinition,
 )
 
@@ -64,6 +65,15 @@ class RunRepository(Protocol):
     def save_run_output_values(self, run_id: str, output_name: str, values: IndexedValues) -> None: ...
     def get_run_output_values(self, run_id: str, output_name: str) -> IndexedValues | None: ...
     def list_run_output_names(self, run_id: str) -> list[str]: ...
+
+
+class ScenarioRepository(Protocol):
+    """Stockage des scénarios (jeux de valeurs de paramètres nommés)."""
+
+    def list_scenarios(self) -> list[ScenarioDefinition]: ...
+    def get_scenario(self, scenario_id: str) -> ScenarioDefinition | None: ...
+    def save_scenario(self, scenario: ScenarioDefinition) -> None: ...
+    def delete_scenario(self, scenario_id: str) -> None: ...
 
 
 class ProjectRepository(Protocol):

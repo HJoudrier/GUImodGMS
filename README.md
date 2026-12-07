@@ -132,11 +132,29 @@ Elle ne demande pas de licence GAMS, seulement un dossier système GAMS (celui d
   - Non importés (listés avec la raison) : équations, ensembles sans dimension. Les valeurs spéciales (`inf`, `NaN`) sont refusées ; les éléments d'ensemble contenant `.` `,` `/` ou des guillemets aussi.
 - API : `GET /api/gdx/export?run_id=`, `POST /api/gdx/inspect`, `POST /api/gdx/import/preview`, `POST /api/gdx/import` (fichier en base64 dans `gdx_base64`).
 
+## Scénarios et comparaison de calculs
+
+Un **scénario** est un jeu complet de valeurs de paramètres, nommé (page « Scénarios »).
+
+- **Enregistrer les valeurs actuelles** crée un scénario ; on peut ensuite le renommer, le dupliquer, le mettre à jour depuis les valeurs actuelles, l'**appliquer** (remplace les valeurs actuelles de tous les paramètres, après confirmation) ou le supprimer.
+- **Lancer un calcul avec un scénario** (page Scénarios, ou « Valeurs utilisées » dans la page Calculs) : le calcul utilise les valeurs du scénario **sans toucher aux valeurs actuelles**. Le calcul garde le nom du scénario, même si celui-ci est supprimé ensuite.
+- **Comparer deux scénarios** (ou un scénario et les valeurs actuelles) : liste des paramètres dont les valeurs diffèrent (modifiées, ajoutées, retirées, exemples).
+- Un scénario est vérifié contre la structure actuelle avant d'être appliqué ou lancé : si un ensemble a changé (élément supprimé…), l'opération est refusée avec le paramètre en cause. Un paramètre supprimé depuis est simplement ignoré.
+
+La page **Comparaison** (`/compare?runs=a,b,c`, ou « Comparer la sélection » dans l'historique des calculs) met jusqu'à 6 calculs côte à côte ; le premier est la référence :
+- **valeurs d'entrée qui diffèrent** entre les scénarios des calculs (seulement pour les calculs lancés avec un scénario : sinon les entrées ne sont pas conservées) ;
+- **indicateurs** (sorties sans dimension) en colonnes, avec écart absolu et en % par rapport à la référence ;
+- **sorties à dimensions** superposées (une courbe par calcul), avec choix du traitement des autres dimensions (somme, moyenne ou un élément), du type de tracé, et un mode **écart avec la référence**.
+
+Dans l'onglet « Courbes » d'un composant, « Comparer des calculs » superpose de la même façon les **sorties** de toutes les courbes personnalisées (les paramètres ne sont tracés qu'une fois), avec l'option écart.
+
+Les scénarios sont inclus dans le fichier de projet (avec « Inclure les valeurs saisies »). API : `GET/POST /api/scenarios`, `PUT/DELETE /api/scenarios/{id}`, `POST /api/scenarios/{id}/duplicate|apply`, `GET /api/scenarios/differences?left=&right=` (`current` = valeurs actuelles), `POST /api/runs` avec `scenario_id`.
+
 ## Enregistrer et charger tout un projet
 
 Depuis la vue d'ensemble : **Enregistrer le projet** télécharge un seul fichier `projet.guimodgms.json` ; **Charger un projet** le relit (ici ou sur un autre poste).
 
-- **Contenu** : ensembles (multidimensionnels compris), composants et sous-composants, paramètres, sorties, courbes, et, au choix, les valeurs saisies et l'historique des calculs terminés avec leurs résultats (le fichier peut alors devenir volumineux).
+- **Contenu** : ensembles (multidimensionnels compris), composants et sous-composants, paramètres, sorties, courbes, et, au choix, les valeurs saisies (scénarios compris) et l'historique des calculs terminés avec leurs résultats (le fichier peut alors devenir volumineux).
 - **Non inclus** : les réglages de calcul (chemins de GAMS et du modèle, propres à chaque poste) et les dossiers de travail des calculs GAMS (`runs/`).
 - **Charger remplace tout le projet courant.** Un aperçu montre le contenu du fichier et ce qui sera remplacé ; rien n'est écrit avant confirmation. Le fichier est entièrement validé (noms, parents, dimensions, valeurs, courbes) puis écrit dans une seule transaction : un fichier invalide ne modifie jamais le projet. Le chargement est refusé tant qu'un calcul est en cours.
 - API : `GET /api/project/export?include_values=&include_runs=`, `POST /api/project/import/preview`, `POST /api/project/import` (texte du fichier dans `project_text`).

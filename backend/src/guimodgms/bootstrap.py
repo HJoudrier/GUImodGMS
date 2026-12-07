@@ -17,6 +17,7 @@ from guimodgms.application.ports.gdx_file_gateway import GdxFileGateway
 from guimodgms.application.use_cases.component_exchange_use_cases import ComponentExchangeUseCases
 from guimodgms.application.use_cases.gdx_exchange_use_cases import GdxExchangeUseCases
 from guimodgms.application.use_cases.project_exchange_use_cases import ProjectExchangeUseCases
+from guimodgms.application.use_cases.scenario_use_cases import ScenarioUseCases
 from guimodgms.application.use_cases.study_fragment_importer import StudyFragmentImporter
 from guimodgms.application.use_cases.parameter_value_use_cases import ParameterValueUseCases
 from guimodgms.application.use_cases.run_use_cases import RunUseCases
@@ -33,6 +34,7 @@ class ApplicationContainer:
     component_exchange_use_cases: ComponentExchangeUseCases
     gdx_exchange_use_cases: GdxExchangeUseCases
     project_exchange_use_cases: ProjectExchangeUseCases
+    scenario_use_cases: ScenarioUseCases
 
 
 def build_application_container(
@@ -47,6 +49,7 @@ def build_application_container(
     input_renderer = GamsIncludeFileRenderer()
     structure_use_cases = StructureUseCases(repository, repository)
     parameter_value_use_cases = ParameterValueUseCases(repository, repository)
+    scenario_use_cases = ScenarioUseCases(repository, repository, repository)
     fragment_importer = StudyFragmentImporter(repository, repository, structure_use_cases, parameter_value_use_cases)
     return ApplicationContainer(
         structure_use_cases=structure_use_cases,
@@ -69,8 +72,10 @@ def build_application_container(
             value_repository=repository,
             run_repository=repository,
             project_repository=repository,
+            scenario_repository=repository,
             serializer=JsonProjectSerializer(),
         ),
+        scenario_use_cases=scenario_use_cases,
         run_use_cases=RunUseCases(
             structure_repository=repository,
             value_repository=repository,
@@ -83,5 +88,6 @@ def build_application_container(
             model_input_renderer=input_renderer,
             background_executor=background_executor or ThreadPoolExecutor(max_workers=1),
             runs_directory=data_directory / "runs",
+            scenario_use_cases=scenario_use_cases,
         ),
     )

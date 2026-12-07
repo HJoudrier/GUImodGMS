@@ -3,6 +3,7 @@
 import { componentPathLabel, componentsDepthFirst } from "../componentTree.js";
 import { api } from "../api.js";
 import { Scope, h, setChildren } from "../dom.js";
+import { icon } from "../icons.js";
 import { createOutputCard } from "../components/cards.js";
 import { pageHeader } from "../components/layout.js";
 import { formatDateTime, runStatusBadge } from "../components/runWidgets.js";
@@ -39,7 +40,9 @@ export async function mountRunDetailPage(outlet, { params }) {
         title: run.label,
         subtitle: null,
       }),
-      h("div", { class: "inline-actions" }, runStatusBadge(run.status), h("span", { class: "muted" }, `Lancé le ${formatDateTime(run.created_at)} · mode `, h("code", null, run.runner_kind))),
+      h("div", { class: "inline-actions" }, runStatusBadge(run.status), h("span", { class: "muted" }, `Lancé le ${formatDateTime(run.created_at)} · mode `, h("code", null, run.runner_kind),
+        run.scenario_label ? [" · scénario ", h("b", null, run.scenario_label)] : " · valeurs actuelles au lancement"),
+        h("a", { class: "button small", href: `/compare?runs=${run.run_id}` }, icon("gitCompare", 14), " Comparer à d'autres calculs")),
       run.status === "running" ? infoBanner("Calcul en cours… cette page se met à jour automatiquement.") : null,
       run.status === "failed" ? errorBanner(run.error_message || "Le calcul a échoué.") : null,
       run.log_text ? h("details", { class: "card" }, h("summary", { style: { cursor: "pointer", fontWeight: "500" } }, "Journal d'exécution"), h("pre", { class: "code-block", tabindex: "0" }, run.log_text)) : null,

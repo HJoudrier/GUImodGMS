@@ -40,6 +40,7 @@ def validate_project_content(content: ProjectContent) -> None:
     _ensure_unique([o.name for o in content.outputs], "sorties")
     _ensure_unique([c.curve_id for c in content.curves], "courbes (identifiant)")
     _ensure_unique([r.record.run_id for r in content.runs], "calculs")
+    _ensure_unique([sc.scenario_id for sc in content.scenarios], "scénarios (identifiant)")
 
     sets_by_name = {set_definition.name: set_definition for set_definition in content.sets}
     for set_definition in content.sets:
@@ -83,6 +84,14 @@ def validate_project_content(content: ProjectContent) -> None:
             raise ValidationFailure(f"Le calcul « {project_run.record.run_id} » est en cours : il ne peut pas figurer dans un projet.")
         for output_name, values in project_run.output_values.items():
             _validate_run_values_shape(project_run.record.run_id, output_name, values)
+
+    # Les valeurs d'un scénario décrivent l'étude telle qu'elle était : seule leur forme est contrôlée ici. Leur
+    # compatibilité avec la structure est vérifiée au moment de les appliquer ou de les lancer.
+    for scenario in content.scenarios:
+        if not scenario.label.strip():
+            raise ValidationFailure(f"Le scénario « {scenario.scenario_id} » n'a pas de nom.")
+        for parameter_name, values in scenario.parameter_values.items():
+            _validate_run_values_shape(f"scénario {scenario.label}", parameter_name, values)
 
 
 def _ensure_component_known(component_name: str | None, components_by_name: dict, owner: str) -> None:

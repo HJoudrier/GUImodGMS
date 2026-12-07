@@ -19,6 +19,7 @@ from guimodgms.application.ports.repositories import (
     ParameterValueRepository,
     ProjectRepository,
     RunRepository,
+    ScenarioRepository,
     StructureRepository,
 )
 from guimodgms.domain.entities import ProjectContent, ProjectRun, RunStatus
@@ -37,6 +38,7 @@ class ProjectCounts:
     curves: int
     parameters_with_values: int
     runs: int
+    scenarios: int
 
     @classmethod
     def of(cls, content: ProjectContent) -> "ProjectCounts":
@@ -45,7 +47,7 @@ class ProjectCounts:
             sets=len(content.sets), components=len(content.components), parameters=len(content.parameters),
             outputs=len(content.outputs), curves=len(content.curves),
             parameters_with_values=sum(1 for values in content.parameter_values.values() if values),
-            runs=len(content.runs),
+            runs=len(content.runs), scenarios=len(content.scenarios),
         )
 
 
@@ -68,12 +70,14 @@ class ProjectExchangeUseCases:
         value_repository: ParameterValueRepository,
         run_repository: RunRepository,
         project_repository: ProjectRepository,
+        scenario_repository: ScenarioRepository,
         serializer: ProjectSerializer,
     ) -> None:
         self._structure_repository = structure_repository
         self._value_repository = value_repository
         self._run_repository = run_repository
         self._project_repository = project_repository
+        self._scenario_repository = scenario_repository
         self._serializer = serializer
 
     # ------------------------------------------------------------------ lecture du projet courant
@@ -102,6 +106,7 @@ class ProjectExchangeUseCases:
             sets=self._structure_repository.list_sets(), components=self._structure_repository.list_components(),
             parameters=parameters, outputs=self._structure_repository.list_outputs(),
             curves=self._structure_repository.list_curves(), parameter_values=parameter_values, runs=project_runs,
+            scenarios=self._scenario_repository.list_scenarios() if include_values else [],
             exported_at=datetime.now(),
         )
 

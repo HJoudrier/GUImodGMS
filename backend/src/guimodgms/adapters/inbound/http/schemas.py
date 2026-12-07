@@ -16,6 +16,7 @@ from guimodgms.application.use_cases.gdx_exchange_use_cases import (
     SymbolImportChoice,
 )
 from guimodgms.application.use_cases.project_exchange_use_cases import ProjectCounts, ProjectImportPreview
+from guimodgms.application.use_cases.scenario_use_cases import ParameterDifference, ScenarioApplyResult
 from guimodgms.application.use_cases.study_fragment_importer import ImportPolicy
 from guimodgms.application.use_cases.structure_use_cases import StudyOverview
 from guimodgms.domain.entities import (
@@ -28,6 +29,7 @@ from guimodgms.domain.entities import (
     OutputDefinition,
     ParameterDefinition,
     RunRecord,
+    ScenarioDefinition,
     RunSettings,
     SetDefinition,
 )
@@ -322,6 +324,7 @@ class RunSettingsSchema(StrictModel):
 
 class StartRunSchema(StrictModel):
     label: str = ""
+    scenario_id: str | None = None  # calcul avec les valeurs de ce scénario (sinon : valeurs actuelles)
 
 
 class RunSchema(BaseModel):
@@ -333,6 +336,8 @@ class RunSchema(BaseModel):
     finished_at: datetime | None
     log_text: str
     error_message: str
+    scenario_id: str | None = None
+    scenario_label: str = ""
 
     @classmethod
     def from_domain(cls, run_record: RunRecord) -> "RunSchema":
@@ -341,6 +346,7 @@ class RunSchema(BaseModel):
             run_id=run_record.run_id, label=run_record.label, status=run_record.status.value,
             runner_kind=run_record.runner_kind, created_at=run_record.created_at,
             finished_at=run_record.finished_at, log_text=run_record.log_text, error_message=run_record.error_message,
+            scenario_id=run_record.scenario_id, scenario_label=run_record.scenario_label,
         )
 
 
@@ -599,6 +605,7 @@ class ProjectCountsSchema(BaseModel):
     curves: int
     parameters_with_values: int
     runs: int
+    scenarios: int
 
     @classmethod
     def from_domain(cls, counts: ProjectCounts) -> "ProjectCountsSchema":
@@ -621,4 +628,86 @@ class ProjectPreviewSchema(BaseModel):
             file_counts=ProjectCountsSchema.from_domain(preview.file_counts) if preview.file_counts else None,
             current_counts=ProjectCountsSchema.from_domain(preview.current_counts),
             exported_at=preview.exported_at, blocking_errors=preview.blocking_errors,
+        )
+
+
+# ---------------------------------------------------------------------- scénarios
+
+
+class ScenarioCreateSchema(StrictModel):
+    """Création d'un scénario à partir des valeurs actuelles."""
+
+    label: str
+    description: str = ""
+
+
+class ScenarioUpdateSchema(StrictModel):
+    """Renommage d'un scénario ; `capture_current` remplace ses valeurs par les valeurs actuelles."""
+
+    label: str
+    description: str = ""
+    capture_current: bool = False
+
+
+class ScenarioDuplicateSchema(StrictModel):
+    """Copie d'un scénario sous un autre nom."""
+
+    label: str
+
+
+class ScenarioSchema(BaseModel):
+    """Résumé d'un scénario (les valeurs elles-mêmes ne sont pas renvoyées)."""
+
+    scenario_id: str
+    label: str
+    description: str
+    created_at: datetime
+    parameter_count: int
+    value_count: int
+
+    @classmethod
+    def from_domain(cls, scenario: ScenarioDefinition) -> "ScenarioSchema":
+        """Construit le résumé d'un scénario."""
+        return cls(
+            scenario_id=scenario.scenario_id, label=scenario.label, description=scenario.description,
+            created_at=scenario.created_at, parameter_count=len(scenario.parameter_values),
+            value_count=sum(len(values) for values in scenario.parameter_values.values()),
+        )
+
+
+class ScenarioApplyResultSchema(BaseModel):
+    """Bilan de l'application d'un scénario."""
+
+    applied_parameters: list[str]
+    ignored_parameters: list[str]
+
+    @classmethod
+    def from_domain(cls, result: ScenarioApplyResult) -> "ScenarioApplyResultSchema":
+        """Construit la réponse depuis le bilan du cas d'usage."""
+        return cls(applied_parameters=result.applied_parameters, ignored_parameters=result.ignored_parameters)
+
+
+class DifferenceExampleSchema(BaseModel):
+    index: list[str]
+    left_value: float | None
+    right_value: float | None
+
+
+class ParameterDifferenceSchema(BaseModel):
+    """Différence de valeurs d'un paramètre entre deux scénarios."""
+
+    parameter_name: str
+    parameter_label: str
+    changed_count: int
+    added_count: int
+    removed_count: int
+    examples: list[DifferenceExampleSchema]
+
+    @classmethod
+    def from_domain(cls, difference: ParameterDifference) -> "ParameterDifferenceSchema":
+        """Construit la réponse depuis la différence calculée."""
+        return cls(
+            parameter_name=difference.parameter_name, parameter_label=difference.parameter_label,
+            changed_count=difference.changed_count, added_count=difference.added_count, removed_count=difference.removed_count,
+            examples=[DifferenceExampleSchema(index=list(e.index), left_value=e.left_value, right_value=e.right_value) for e in difference.examples],
         )

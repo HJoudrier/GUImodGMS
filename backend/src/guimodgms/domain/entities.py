@@ -126,6 +126,24 @@ class RunRecord:
     finished_at: datetime | None = None
     log_text: str = ""
     error_message: str = ""
+    # Scénario dont les valeurs ont servi au calcul (None = valeurs saisies au moment du lancement).
+    # Le libellé est recopié : il reste lisible même si le scénario est supprimé ou renommé.
+    scenario_id: str | None = None
+    scenario_label: str = ""
+
+
+@dataclass
+class ScenarioDefinition:
+    """Un scénario : un jeu complet de valeurs de paramètres, nommé, que l'on peut appliquer ou utiliser pour un calcul.
+
+    `parameter_values` associe chaque nom de paramètre à ses valeurs saisies (les paramètres sans valeur sont absents).
+    """
+
+    scenario_id: str
+    label: str
+    created_at: datetime
+    description: str = ""
+    parameter_values: dict[str, IndexedValues] = field(default_factory=dict)
 
 
 @dataclass
@@ -228,6 +246,7 @@ class ProjectContent:
     curves: list[CurveDefinition] = field(default_factory=list)
     parameter_values: dict[str, IndexedValues] = field(default_factory=dict)
     runs: list[ProjectRun] = field(default_factory=list)
+    scenarios: list[ScenarioDefinition] = field(default_factory=list)
     exported_at: datetime | None = None
 
 

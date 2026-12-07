@@ -20,6 +20,7 @@ from guimodgms.domain.entities import (
     ProjectRun,
     RunRecord,
     RunStatus,
+    ScenarioDefinition,
     SetDefinition,
 )
 from guimodgms.domain.errors import ValidationFailure
@@ -70,6 +71,7 @@ def _run_to_json(project_run: ProjectRun) -> dict:
         "created_at": record.created_at.isoformat(),
         "finished_at": record.finished_at.isoformat() if record.finished_at else None,
         "log_text": record.log_text, "error_message": record.error_message,
+        "scenario_id": record.scenario_id, "scenario_label": record.scenario_label,
         "output_values": {name: _values_to_json(values) for name, values in project_run.output_values.items()},
     }
 
@@ -167,6 +169,7 @@ def _run_from_json(raw: Any) -> ProjectRun:
             created_at=datetime.fromisoformat(item["created_at"]),
             finished_at=datetime.fromisoformat(item["finished_at"]) if item.get("finished_at") else None,
             log_text=str(item.get("log_text", "")), error_message=str(item.get("error_message", "")),
+            scenario_id=item.get("scenario_id"), scenario_label=str(item.get("scenario_label", "")),
         )
     except (KeyError, ValueError, TypeError) as error:
         raise ValidationFailure(f"Fichier de projet invalide : calcul illisible ({error}).") from error
@@ -175,6 +178,28 @@ def _run_from_json(raw: Any) -> ProjectRun:
         for name, values in _as_dict(item.get("output_values", {}), "runs[].output_values").items()
     }
     return ProjectRun(record=record, output_values=output_values)
+
+
+def _scenario_to_json(scenario: ScenarioDefinition) -> dict:
+    """Scénario -> dictionnaire JSON."""
+    return {
+        "scenario_id": scenario.scenario_id, "label": scenario.label, "description": scenario.description,
+        "created_at": scenario.created_at.isoformat(),
+        "parameter_values": {name: _values_to_json(values) for name, values in scenario.parameter_values.items()},
+    }
+
+
+def _scenario_from_json(raw: Any) -> ScenarioDefinition:
+    """Dictionnaire JSON -> scénario."""
+    item = _as_dict(raw, "scenarios[]")
+    return ScenarioDefinition(
+        scenario_id=str(item["scenario_id"]), label=str(item.get("label", "")), description=str(item.get("description", "")),
+        created_at=datetime.fromisoformat(item["created_at"]),
+        parameter_values={
+            str(name): _values_from_json(values, f"scenarios[{item['scenario_id']}].parameter_values.{name}")
+            for name, values in _as_dict(item.get("parameter_values", {}), "scenarios[].parameter_values").items()
+        },
+    )
 
 
 class JsonProjectSerializer:
@@ -206,6 +231,7 @@ class JsonProjectSerializer:
             } for o in content.outputs],
             "curves": [_curve_to_json(curve) for curve in content.curves],
             "runs": [_run_to_json(project_run) for project_run in content.runs],
+            "scenarios": [_scenario_to_json(scenario) for scenario in content.scenarios],
         }
         return json.dumps(document, ensure_ascii=False, indent=1)
 
@@ -261,6 +287,7 @@ class JsonProjectSerializer:
                     for name, values in _as_dict(document.get("parameter_values", {}), "parameter_values").items()
                 },
                 runs=[_run_from_json(entry) for entry in _as_list(document.get("runs", []), "runs")],
+                scenarios=[_scenario_from_json(entry) for entry in _as_list(document.get("scenarios", []), "scenarios")],
                 exported_at=datetime.fromisoformat(document["exported_at"]) if document.get("exported_at") else None,
             )
         except (KeyError, TypeError, ValueError) as error:
