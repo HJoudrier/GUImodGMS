@@ -14,6 +14,10 @@ from pathlib import Path
 
 from guimodgms.domain.entities import (
     ComponentDefinition,
+    CurveAxisDefinition,
+    CurveDefinition,
+    CurveSeriesDefinition,
+    DimensionChoice,
     IndexedValues,
     OutputDefinition,
     ParameterDefinition,
@@ -44,6 +48,10 @@ CREATE TABLE IF NOT EXISTS outputs (
     name TEXT PRIMARY KEY, label TEXT NOT NULL, unit TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '',
     dimension_set_names_json TEXT NOT NULL, component_name TEXT
 );
+CREATE TABLE IF NOT EXISTS curves (
+    curve_id TEXT PRIMARY KEY, label TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', component_name TEXT,
+    definition_json TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS runs (
     run_id TEXT PRIMARY KEY, label TEXT NOT NULL, status TEXT NOT NULL, runner_kind TEXT NOT NULL,
     created_at TEXT NOT NULL, finished_at TEXT, log_text TEXT NOT NULL DEFAULT '', error_message TEXT NOT NULL DEFAULT ''
@@ -65,6 +73,45 @@ def decode_indexed_values(entries_json: str) -> IndexedValues:
     """Désérialise le JSON produit par `encode_indexed_values`."""
     decoded = json.loads(entries_json)
     return {tuple(key): float(value) for key, value in zip(decoded["keys"], decoded["values"])}
+
+
+def _choices_to_json(choices: tuple[DimensionChoice, ...]) -> list[dict]:
+    """Traitements de dimensions -> liste JSON."""
+    return [{"mode": choice.mode, "element": choice.element} for choice in choices]
+
+
+def _choices_from_json(items: list[dict]) -> tuple[DimensionChoice, ...]:
+    """Liste JSON -> traitements de dimensions."""
+    return tuple(DimensionChoice(mode=item["mode"], element=item.get("element")) for item in items)
+
+
+def _axis_to_json(axis: CurveAxisDefinition | None) -> dict | None:
+    """Axe de courbe -> dictionnaire JSON (None si absent)."""
+    if axis is None:
+        return None
+    return {"source_kind": axis.source_kind, "source_name": axis.source_name, "label": axis.label,
+            "dimension_choices": _choices_to_json(axis.dimension_choices)}
+
+
+def _axis_from_json(item: dict | None) -> CurveAxisDefinition | None:
+    """Dictionnaire JSON -> axe de courbe."""
+    if item is None:
+        return None
+    return CurveAxisDefinition(source_kind=item["source_kind"], source_name=item["source_name"], label=item.get("label", ""),
+                               dimension_choices=_choices_from_json(item.get("dimension_choices", [])))
+
+
+def encode_curve_definition(curve: CurveDefinition) -> str:
+    """Partie « détaillée » d'une courbe (modes, axes, séries) sérialisée en JSON ; le reste a ses propres colonnes."""
+    return json.dumps({
+        "mode": curve.mode, "chart_type": curve.chart_type,
+        "x_axis": _axis_to_json(curve.x_axis), "y_axis": _axis_to_json(curve.y_axis),
+        "series": [{
+            "quantity_kind": series.quantity_kind, "quantity_name": series.quantity_name, "label": series.label,
+            "chart_type": series.chart_type, "value_axis": series.value_axis,
+            "dimension_choices": _choices_to_json(series.dimension_choices),
+        } for series in curve.series],
+    })
 
 
 class SqliteRepository:
@@ -209,6 +256,43 @@ class SqliteRepository:
             dimension_set_names=tuple(json.loads(row["dimension_set_names_json"])),
             component_name=row["component_name"],
         )
+
+    # ------------------------------------------------------------------ courbes
+
+    @staticmethod
+    def _row_to_curve(row: sqlite3.Row) -> CurveDefinition:
+        """Convertit une ligne SQL en `CurveDefinition`."""
+        detail = json.loads(row["definition_json"])
+        return CurveDefinition(
+            curve_id=row["curve_id"], label=row["label"], description=row["description"], component_name=row["component_name"],
+            mode=detail["mode"], chart_type=detail["chart_type"],
+            x_axis=_axis_from_json(detail["x_axis"]), y_axis=_axis_from_json(detail.get("y_axis")),
+            series=tuple(
+                CurveSeriesDefinition(
+                    quantity_kind=item["quantity_kind"], quantity_name=item["quantity_name"], label=item.get("label", ""),
+                    chart_type=item.get("chart_type"), value_axis=item.get("value_axis", "left"),
+                    dimension_choices=_choices_from_json(item.get("dimension_choices", [])),
+                ) for item in detail["series"]
+            ),
+        )
+
+    def list_curves(self) -> list[CurveDefinition]:
+        return [self._row_to_curve(row) for row in self._fetch_all("SELECT * FROM curves ORDER BY rowid")]
+
+    def get_curve(self, curve_id: str) -> CurveDefinition | None:
+        rows = self._fetch_all("SELECT * FROM curves WHERE curve_id = ?", (curve_id,))
+        return self._row_to_curve(rows[0]) if rows else None
+
+    def save_curve(self, curve: CurveDefinition) -> None:
+        self._execute(
+            """INSERT INTO curves (curve_id, label, description, component_name, definition_json) VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT(curve_id) DO UPDATE SET label=excluded.label, description=excluded.description,
+               component_name=excluded.component_name, definition_json=excluded.definition_json""",
+            (curve.curve_id, curve.label, curve.description, curve.component_name, encode_curve_definition(curve)),
+        )
+
+    def delete_curve(self, curve_id: str) -> None:
+        self._execute("DELETE FROM curves WHERE curve_id = ?", (curve_id,))
 
     def list_outputs(self) -> list[OutputDefinition]:
         return [self._row_to_output(row) for row in self._fetch_all("SELECT * FROM outputs ORDER BY rowid")]

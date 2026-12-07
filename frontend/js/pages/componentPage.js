@@ -6,11 +6,13 @@ import { Scope, h } from "../dom.js";
 import { icon } from "../icons.js";
 import { createOutputCard, createParameterCard } from "../components/cards.js";
 import { openComponentDialog } from "../components/componentDialog.js";
+import { openCurveDialog } from "../components/curveDialog.js";
+import { createCurveView } from "../components/curveView.js";
 import { openExportDialog } from "../components/componentExchangeDialogs.js";
 import { openDefinitionDialog } from "../components/definitionDialog.js";
 import { pageHeader } from "../components/layout.js";
 import { runSelect } from "../components/runWidgets.js";
-import { confirmDialog, emptyState } from "../components/ui.js";
+import { confirmDialog, createErrorBox, emptyState } from "../components/ui.js";
 import { navigate } from "../router.js";
 import { reloadStudyAndRefreshViews, state } from "../state.js";
 
@@ -31,7 +33,8 @@ export async function mountComponentPage(outlet, { params, query }) {
   const belongsHere = (owner) => (isUnassigned ? owner === null : owner === componentName);
   const parameters = study.parameters.filter((p) => belongsHere(p.component_name));
   const outputs = study.outputs.filter((o) => belongsHere(o.component_name));
-  const activeTab = query.get("tab") === "outputs" ? "outputs" : "parameters";
+  const curves = (study.curves ?? []).filter((c) => belongsHere(c.component_name));
+  const activeTab = ["outputs", "curves"].includes(query.get("tab")) ? query.get("tab") : "parameters";
   const title = isUnassigned ? "Non rattachés" : component.label;
 
   let runs = [];
@@ -62,6 +65,17 @@ export async function mountComponentPage(outlet, { params, query }) {
     outputs.length === 0
       ? emptyState({ title: "Aucune sortie déclarée", description: "Déclarez les variables ou paramètres GAMS à récupérer après le calcul." })
       : outputs.map((output) => createOutputCard(output, selectedRunId, true, scope)));
+
+  const defaultComponentForCurves = isUnassigned ? null : componentName;
+  const curvesPanel = h("section", { id: "panel-curves", role: "tabpanel", "aria-labelledby": "tab-curves", class: "stack-lg" },
+    h("div", { class: "page-actions between" },
+      runSelect(runs, selectedRunId, (runId) => updateUrl({ run: runId, tab: "curves" })),
+      h("div", { class: "inline-actions" },
+        h("button", { type: "button", class: "button primary", onClick: () => openCurveDialog({ mode: "xy", componentName: defaultComponentForCurves, runId: selectedRunId ?? null }) }, icon("plus", 16), " Nouvelle courbe"),
+        h("button", { type: "button", class: "button", onClick: () => openCurveDialog({ mode: "surface", componentName: defaultComponentForCurves, runId: selectedRunId ?? null }) }, icon("plus", 16), " Nouvelle surface"))),
+    curves.length === 0
+      ? emptyState({ title: "Aucune courbe personnalisée", description: "Tracez une ou plusieurs grandeurs (paramètres ou sorties) en fonction d'un ensemble ou d'une autre grandeur, ou une surface en fonction de deux axes." })
+      : curves.map((curve) => createCurveCard(curve, selectedRunId, scope)));
 
   const subComponents = isUnassigned ? [] : childComponents(study.components, componentName);
   const countOwn = (items, name) => items.filter((item) => item.component_name === name).length;
@@ -96,8 +110,49 @@ export async function mountComponentPage(outlet, { params, query }) {
       actions,
     }),
     subComponentsSection,
-    h("div", { class: "tabs", role: "tablist", "aria-label": "Contenu du composant" }, tab("parameters", "Paramètres", parameters.length), tab("outputs", "Sorties", outputs.length)),
-    activeTab === "parameters" ? parametersPanel : outputsPanel,
+    h("div", { class: "tabs", role: "tablist", "aria-label": "Contenu du composant" }, tab("parameters", "Paramètres", parameters.length), tab("outputs", "Sorties", outputs.length), tab("curves", "Courbes", curves.length)),
+    activeTab === "parameters" ? parametersPanel : activeTab === "outputs" ? outputsPanel : curvesPanel,
   ));
   return () => scope.disposeAll();
+}
+
+/** Carte d'une courbe personnalisée : titre, actions, sélecteur de type de tracé (enregistré immédiatement) et graphique. */
+function createCurveCard(curve, runId, scope) {
+  const titleId = `curve-${curve.curve_id}`;
+  let current = curve;
+  const errorBox = createErrorBox();
+  const view = createCurveView({
+    curve, runId,
+    onChartTypeChange: async (chartType) => {
+      const previous = current;
+      errorBox.clear();
+      current = { ...current, chart_type: chartType };
+      view.update(current);
+      try {
+        await api.updateCurve(current);
+        // La structure en mémoire est mise à jour sans redessiner la page (le graphique reste affiché).
+        const stored = state.study.curves.find((c) => c.curve_id === current.curve_id);
+        if (stored) stored.chart_type = chartType;
+      } catch (error) {
+        current = previous;
+        view.update(current);
+        errorBox.show(error);
+      }
+    },
+  }, scope);
+  const kindText = curve.mode === "surface" ? "Surface" : "Courbe 2D";
+  return h("article", { class: "card", "aria-labelledby": titleId },
+    h("div", { class: "card-header" },
+      h("div", { class: "title-block" },
+        h("h3", { id: titleId }, curve.label),
+        h("div", { class: "badge-row" }, h("span", { class: "badge" }, kindText), h("span", { class: "badge mono" }, `${curve.series.length} grandeur${curve.series.length > 1 ? "s" : ""}`)),
+        curve.description ? h("p", { class: "muted", style: { fontSize: "0.85rem" } }, curve.description) : null),
+      h("div", { class: "card-actions" },
+        h("button", { type: "button", class: "icon-button small", "aria-label": `Modifier ${curve.label}`, onClick: () => openCurveDialog({ existing: state.study.curves.find((c) => c.curve_id === curve.curve_id) ?? current, runId }) }, icon("pencil", 16)),
+        h("button", { type: "button", class: "icon-button small", "aria-label": `Supprimer ${curve.label}`, onClick: () => confirmDialog({
+          title: "Supprimer la courbe", confirmLabel: "Supprimer",
+          message: ["Supprimer la courbe ", h("b", null, curve.label), " ? Les paramètres et sorties tracés ne sont pas modifiés."],
+          onConfirm: async () => { await api.deleteCurve(curve.curve_id); await reloadStudyAndRefreshViews(); },
+        }) }, icon("trash", 16)))),
+    view.element, errorBox.element);
 }

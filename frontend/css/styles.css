@@ -236,3 +236,14 @@ pre.code-block { margin: 0; padding: var(--space-4); background: var(--color-bac
 .gdx-dim-inputs { display: flex; flex-direction: column; gap: 4px; }
 .gdx-dim-inputs .input { font-family: var(--font-mono); font-size: 0.8rem; }
 .dialog .tab-note { font-size: 0.85rem; }
+
+/* Courbes personnalisées */
+.chart-toolbar .select.compact { width: auto; min-width: 200px; }
+.chart-toolbar .inline-field { display: inline-flex; align-items: center; gap: var(--space-2); }
+.curve-dimension-row { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.curve-dimension-row code { flex: 0 0 110px; overflow-wrap: anywhere; }
+.curve-dimension-row .select { flex: 1 1 220px; width: auto; }
+.curve-editor { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-5, 24px); align-items: start; }
+.curve-preview { position: sticky; top: 0; }
+.curve-editor .form-grid { grid-template-columns: 1fr; }
+@media (max-width: 1000px) { .curve-editor { grid-template-columns: 1fr; } .curve-preview { position: static; } }

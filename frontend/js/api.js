@@ -99,6 +99,10 @@ export const api = {
   replaceParameterValues: (name, entries) => sendRequest("PUT", `/parameters/${name}/values`, { entries }),
   importParameterValuesCsv: (name, csvText) => sendRequest("POST", `/parameters/${name}/values/import-csv`, { csv_text: csvText }),
 
+  createCurve: (curve) => sendRequest("POST", "/curves", curve),
+  updateCurve: (curve) => sendRequest("PUT", `/curves/${curve.curve_id}`, curve),
+  deleteCurve: (curveId) => sendRequest("DELETE", `/curves/${curveId}`),
+
   createOutput: (output) => sendRequest("POST", "/outputs", output),
   updateOutput: (output) => sendRequest("PUT", `/outputs/${output.name}`, output),
   deleteOutput: (name) => sendRequest("DELETE", `/outputs/${name}`),

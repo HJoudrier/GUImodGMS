@@ -18,6 +18,7 @@ from guimodgms.adapters.inbound.http.schemas import (
     GdxPreviewSchema,
     ComponentImportSchema,
     ComponentSchema,
+    CurveSchema,
     CsvImportSchema,
     ImportPreviewSchema,
     ImportResultSchema,
@@ -205,6 +206,24 @@ def build_api_router(
     def delete_output(output_name: str):
         """Supprime la déclaration d'une sortie."""
         structure.delete_output(output_name)
+
+    # ------------------------------------------------------------------ courbes personnalisées
+
+    @router.post("/curves", response_model=CurveSchema, status_code=201)
+    def create_curve(payload: CurveSchema):
+        """Crée une courbe personnalisée (identifiant généré)."""
+        return CurveSchema.from_domain(structure.create_curve(payload.to_domain()))
+
+    @router.put("/curves/{curve_id}", response_model=CurveSchema)
+    def update_curve(curve_id: str, payload: CurveSchema):
+        """Remplace la définition d'une courbe."""
+        _ensure_same_name(curve_id, payload.curve_id)
+        return CurveSchema.from_domain(structure.update_curve(payload.to_domain()))
+
+    @router.delete("/curves/{curve_id}", status_code=204)
+    def delete_curve(curve_id: str):
+        """Supprime une courbe."""
+        structure.delete_curve(curve_id)
 
     # ------------------------------------------------------------------ calculs
 

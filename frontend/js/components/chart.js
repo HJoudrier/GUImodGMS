@@ -6,15 +6,15 @@ import { formatNumber } from "../chartModel.js";
 import { currentTheme } from "../theme.js";
 
 // Palettes catégorielles validées pour le contraste sur fond sombre / clair.
-const SERIES_PALETTES = {
+export const SERIES_PALETTES = {
   dark: ["#38bdf8", "#fbbf24", "#4ade80", "#c4b5fd", "#f472b6", "#2dd4bf", "#fb923c", "#cbd5e1"],
   light: ["#0369a1", "#b45309", "#15803d", "#6d28d9", "#be185d", "#0f766e", "#c2410c", "#334155"],
 };
 // Styles de trait alternés : on ne distingue jamais les séries par la seule teinte.
-const LINE_DASH_TYPES = ["solid", "dashed", "dotted"];
+export const LINE_DASH_TYPES = ["solid", "dashed", "dotted"];
 
 /** Lit une variable CSS du thème courant (ex. --color-text). */
-function readCssColor(variableName) {
+export function readCssColor(variableName) {
   return getComputedStyle(document.documentElement).getPropertyValue(variableName).trim();
 }
 

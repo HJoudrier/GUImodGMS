@@ -19,6 +19,10 @@ from guimodgms.application.use_cases.study_fragment_importer import ImportPolicy
 from guimodgms.application.use_cases.structure_use_cases import StudyOverview
 from guimodgms.domain.entities import (
     ComponentDefinition,
+    CurveAxisDefinition,
+    CurveDefinition,
+    CurveSeriesDefinition,
+    DimensionChoice,
     IndexedValues,
     OutputDefinition,
     ParameterDefinition,
@@ -147,11 +151,99 @@ class OutputSchema(StrictModel):
         )
 
 
+# ---------------------------------------------------------------------- courbes personnalisées
+
+
+class DimensionChoiceSchema(StrictModel):
+    mode: str
+    element: str | None = None
+
+    def to_domain(self) -> DimensionChoice:
+        return DimensionChoice(mode=self.mode, element=self.element)
+
+
+class CurveAxisSchema(StrictModel):
+    source_kind: str  # "set" | "parameter" | "output"
+    source_name: str
+    dimension_choices: list[DimensionChoiceSchema] = Field(default_factory=list)
+    label: str = ""
+
+    def to_domain(self) -> CurveAxisDefinition:
+        return CurveAxisDefinition(
+            source_kind=self.source_kind, source_name=self.source_name, label=self.label,
+            dimension_choices=tuple(choice.to_domain() for choice in self.dimension_choices),
+        )
+
+    @classmethod
+    def from_domain(cls, axis: CurveAxisDefinition) -> "CurveAxisSchema":
+        return cls(
+            source_kind=axis.source_kind, source_name=axis.source_name, label=axis.label,
+            dimension_choices=[DimensionChoiceSchema(mode=c.mode, element=c.element) for c in axis.dimension_choices],
+        )
+
+
+class CurveSeriesSchema(StrictModel):
+    quantity_kind: str  # "parameter" | "output"
+    quantity_name: str
+    dimension_choices: list[DimensionChoiceSchema] = Field(default_factory=list)
+    label: str = ""
+    chart_type: str | None = None
+    value_axis: str = "left"
+
+    def to_domain(self) -> CurveSeriesDefinition:
+        return CurveSeriesDefinition(
+            quantity_kind=self.quantity_kind, quantity_name=self.quantity_name, label=self.label,
+            chart_type=self.chart_type, value_axis=self.value_axis,
+            dimension_choices=tuple(choice.to_domain() for choice in self.dimension_choices),
+        )
+
+    @classmethod
+    def from_domain(cls, series: CurveSeriesDefinition) -> "CurveSeriesSchema":
+        return cls(
+            quantity_kind=series.quantity_kind, quantity_name=series.quantity_name, label=series.label,
+            chart_type=series.chart_type, value_axis=series.value_axis,
+            dimension_choices=[DimensionChoiceSchema(mode=c.mode, element=c.element) for c in series.dimension_choices],
+        )
+
+
+class CurveSchema(StrictModel):
+    """Courbe personnalisée : `curve_id` vide à la création (l'identifiant est généré)."""
+
+    curve_id: str = ""
+    label: str
+    mode: str  # "xy" | "surface"
+    chart_type: str
+    x_axis: CurveAxisSchema
+    y_axis: CurveAxisSchema | None = None
+    series: list[CurveSeriesSchema]
+    component_name: str | None = None
+    description: str = ""
+
+    def to_domain(self) -> CurveDefinition:
+        return CurveDefinition(
+            curve_id=self.curve_id, label=self.label, mode=self.mode, chart_type=self.chart_type,
+            x_axis=self.x_axis.to_domain(), y_axis=self.y_axis.to_domain() if self.y_axis else None,
+            series=tuple(series.to_domain() for series in self.series),
+            component_name=self.component_name, description=self.description,
+        )
+
+    @classmethod
+    def from_domain(cls, curve: CurveDefinition) -> "CurveSchema":
+        return cls(
+            curve_id=curve.curve_id, label=curve.label, mode=curve.mode, chart_type=curve.chart_type,
+            x_axis=CurveAxisSchema.from_domain(curve.x_axis),
+            y_axis=CurveAxisSchema.from_domain(curve.y_axis) if curve.y_axis else None,
+            series=[CurveSeriesSchema.from_domain(series) for series in curve.series],
+            component_name=curve.component_name, description=curve.description,
+        )
+
+
 class StudyOverviewSchema(BaseModel):
     sets: list[SetSchema]
     components: list[ComponentSchema]
     parameters: list[ParameterSchema]
     outputs: list[OutputSchema]
+    curves: list[CurveSchema]
 
     @classmethod
     def from_domain(cls, overview: StudyOverview) -> "StudyOverviewSchema":
@@ -161,6 +253,7 @@ class StudyOverviewSchema(BaseModel):
             components=[ComponentSchema.from_domain(c) for c in overview.components],
             parameters=[ParameterSchema.from_domain(p) for p in overview.parameters],
             outputs=[OutputSchema.from_domain(o) for o in overview.outputs],
+            curves=[CurveSchema.from_domain(c) for c in overview.curves],
         )
 
 
