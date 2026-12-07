@@ -6,7 +6,16 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from guimodgms.application.use_cases.component_exchange_use_cases import ImportPolicy, ImportPreview, ImportResult
+from guimodgms.application.use_cases.component_exchange_use_cases import ComponentImportPreview, ComponentImportResult
+from guimodgms.application.use_cases.gdx_exchange_use_cases import (
+    GdxImportResult,
+    GdxImportSelection,
+    GdxInspection,
+    NewComponentRequest,
+    SetImportChoice,
+    SymbolImportChoice,
+)
+from guimodgms.application.use_cases.study_fragment_importer import ImportPolicy
 from guimodgms.application.use_cases.structure_use_cases import StudyOverview
 from guimodgms.domain.entities import (
     ComponentDefinition,
@@ -61,15 +70,22 @@ class ComponentSchema(StrictModel):
     label: str
     description: str = ""
     color: str = "#38BDF8"
+    parent_component_name: str | None = None
 
     def to_domain(self) -> ComponentDefinition:
         """Convertit la requête en entité du domaine."""
-        return ComponentDefinition(name=self.name, label=self.label, description=self.description, color=self.color)
+        return ComponentDefinition(
+            name=self.name, label=self.label, description=self.description, color=self.color,
+            parent_component_name=self.parent_component_name,
+        )
 
     @classmethod
     def from_domain(cls, component: ComponentDefinition) -> "ComponentSchema":
         """Convertit une entité du domaine en réponse."""
-        return cls(name=component.name, label=component.label, description=component.description, color=component.color)
+        return cls(
+            name=component.name, label=component.label, description=component.description, color=component.color,
+            parent_component_name=component.parent_component_name,
+        )
 
 
 # ---------------------------------------------------------------------- paramètres et sorties
@@ -271,7 +287,7 @@ class ImportPreviewSchema(BaseModel):
     overwrite_blockers: list[str]
 
     @classmethod
-    def from_domain(cls, preview: ImportPreview) -> "ImportPreviewSchema":
+    def from_domain(cls, preview: ComponentImportPreview) -> "ImportPreviewSchema":
         """Construit la réponse depuis l'aperçu du cas d'usage."""
         return cls(
             component_name=preview.component_name, component_label=preview.component_label,
@@ -299,10 +315,161 @@ class ImportResultSchema(BaseModel):
     unchanged: list[ItemReferenceSchema]
 
     @classmethod
-    def from_domain(cls, result: ImportResult) -> "ImportResultSchema":
+    def from_domain(cls, result: ComponentImportResult) -> "ImportResultSchema":
         """Construit la réponse depuis le bilan du cas d'usage."""
         def convert(references):
             """Convertit une liste de références du domaine."""
             return [ItemReferenceSchema(kind=r.kind, name=r.name) for r in references]
         return cls(component_name=result.component_name, created=convert(result.created),
                    updated=convert(result.updated), unchanged=convert(result.unchanged))
+
+
+# ---------------------------------------------------------------------- fichiers GDX
+
+
+class GdxFileSchema(StrictModel):
+    """Contenu d'un fichier GDX (binaire) encodé en base64 par le navigateur."""
+
+    gdx_base64: str = Field(max_length=400_000_000)
+
+
+class NewComponentSchema(StrictModel):
+    """Composant à créer pour accueillir des symboles importés."""
+
+    name: str
+    label: str
+    parent_component_name: str | None = None
+
+
+class SetChoiceSchema(StrictModel):
+    """Ensemble du GDX à importer."""
+
+    name: str
+    is_time_axis: bool = False
+
+
+class SymbolChoiceSchema(StrictModel):
+    """Paramètre ou variable du GDX à importer."""
+
+    name: str
+    role: str = "parameter"
+    component_name: str | None = None
+    dimension_set_names: list[str] | None = None
+
+
+class GdxSelectionSchema(StrictModel):
+    """Sélection faite par l'utilisateur dans le fichier GDX."""
+
+    sets: list[SetChoiceSchema] = []
+    symbols: list[SymbolChoiceSchema] = []
+    new_components: list[NewComponentSchema] = []
+    conflict_policy: ImportPolicy = ImportPolicy.KEEP_EXISTING
+
+    def to_domain(self) -> GdxImportSelection:
+        """Convertit la requête en sélection du cas d'usage."""
+        return GdxImportSelection(
+            sets=[SetImportChoice(s.name, s.is_time_axis) for s in self.sets],
+            symbols=[
+                SymbolImportChoice(s.name, s.role, s.component_name,
+                                   tuple(s.dimension_set_names) if s.dimension_set_names is not None else None)
+                for s in self.symbols
+            ],
+            new_components=[NewComponentRequest(c.name, c.label, c.parent_component_name) for c in self.new_components],
+            conflict_policy=self.conflict_policy,
+        )
+
+
+class GdxPreviewRequestSchema(GdxFileSchema):
+    """Demande d'aperçu : fichier + sélection."""
+
+    selection: GdxSelectionSchema
+
+
+class GdxImportRequestSchema(GdxPreviewRequestSchema):
+    """Demande d'import : fichier + sélection + nom du fichier (pour nommer le calcul importé)."""
+
+    file_name: str = "fichier.gdx"
+
+
+class GdxSetInfoSchema(BaseModel):
+    """Un ensemble du fichier."""
+
+    name: str
+    description: str
+    parent_name: str
+    element_count: int
+    exists_in_study: bool
+
+
+class GdxSymbolInfoSchema(BaseModel):
+    """Un paramètre ou une variable du fichier."""
+
+    name: str
+    kind: str
+    description: str
+    domain_names: list[str]
+    record_count: int
+    suggested_role: str
+    exists_in_study_as: str | None
+
+
+class GdxUnsupportedSchema(BaseModel):
+    """Un symbole que l'application ne sait pas importer."""
+
+    name: str
+    kind: str
+    reason: str
+
+
+class GdxInspectionSchema(BaseModel):
+    """Contenu d'un fichier GDX."""
+
+    sets: list[GdxSetInfoSchema]
+    symbols: list[GdxSymbolInfoSchema]
+    unsupported: list[GdxUnsupportedSchema]
+
+    @classmethod
+    def from_domain(cls, inspection: GdxInspection) -> "GdxInspectionSchema":
+        """Construit la réponse depuis l'inspection du cas d'usage."""
+        return cls(
+            sets=[GdxSetInfoSchema(**vars(s)) for s in inspection.sets],
+            symbols=[GdxSymbolInfoSchema(**{**vars(s), "domain_names": list(s.domain_names)}) for s in inspection.symbols],
+            unsupported=[GdxUnsupportedSchema(**vars(u)) for u in inspection.unsupported],
+        )
+
+
+class GdxPreviewSchema(BaseModel):
+    """Aperçu d'un import GDX."""
+
+    items: list[ImportPreviewItemSchema]
+    has_differences: bool
+    blocking_errors: list[str]
+    overwrite_blockers: list[str]
+
+    @classmethod
+    def from_domain(cls, preview) -> "GdxPreviewSchema":
+        """Construit la réponse depuis l'aperçu du cas d'usage."""
+        return cls(
+            items=[ImportPreviewItemSchema(kind=i.kind, name=i.name, label=i.label, status=i.status.value, detail=i.detail)
+                   for i in preview.items],
+            has_differences=preview.has_differences, blocking_errors=preview.blocking_errors,
+            overwrite_blockers=preview.overwrite_blockers,
+        )
+
+
+class GdxImportResultSchema(BaseModel):
+    """Bilan d'un import GDX."""
+
+    created: list[ItemReferenceSchema]
+    updated: list[ItemReferenceSchema]
+    unchanged: list[ItemReferenceSchema]
+    run_id: str | None
+
+    @classmethod
+    def from_domain(cls, result: GdxImportResult) -> "GdxImportResultSchema":
+        """Construit la réponse depuis le bilan du cas d'usage."""
+        def convert(references):
+            """Convertit une liste de références du domaine."""
+            return [ItemReferenceSchema(kind=r.kind, name=r.name) for r in references]
+        return cls(created=convert(result.result.created), updated=convert(result.result.updated),
+                   unchanged=convert(result.result.unchanged), run_id=result.run_id)

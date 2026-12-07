@@ -23,3 +23,7 @@ class OptimizationFailedError(DomainError):
     def __init__(self, message: str, log_text: str = "") -> None:
         super().__init__(message)
         self.log_text = log_text
+
+
+class ExternalToolUnavailableError(DomainError):
+    """Un outil ou une bibliothèque externe nécessaire (ex. GAMS Transfer pour les fichiers GDX) est absent ou inutilisable."""

@@ -15,6 +15,45 @@ const STATUS_BADGES = {
   conflict: { label: "Conflit", tone: "danger" },
 };
 
+/** Tableau d'aperçu d'import : une ligne par élément avec son statut (nouveau / identique / différent / conflit). */
+export function buildItemsTable(items) {
+  const rows = items.map((item) => {
+    const badge = STATUS_BADGES[item.status];
+    return h("tr", null,
+      h("td", null, KIND_LABELS[item.kind]),
+      h("td", null, h("code", null, item.name)),
+      h("td", null, h("span", { class: `badge ${badge.tone}` }, badge.label)),
+      h("td", { class: "wrap muted" }, item.detail));
+  });
+  return h("div", { class: "table-wrap" }, h("table", { class: "data-table" },
+    h("thead", null, h("tr", null, h("th", null, "Type"), h("th", null, "Nom"), h("th", null, "Statut"), h("th", null, "Détail"))),
+    h("tbody", null, rows)));
+}
+
+/**
+ * Choix « conserver l'existant / remplacer » à afficher quand des éléments existent déjà avec un contenu différent.
+ * `onChange` est appelé à chaque changement ; `overwriteIsBlocked()` indique si « remplacer » est impossible.
+ */
+export function buildPolicyFieldset({ overwriteBlockers, onChange }) {
+  const blockersBox = h("div", { hidden: true, class: "stack" }, overwriteBlockers.map((message) => errorBanner(message)));
+  const choice = (value, title, description, checked) =>
+    h("label", { class: "policy-choice" },
+      h("input", { type: "radio", name: "conflict-policy", value, checked }),
+      h("span", null, h("b", null, title), h("br"), h("span", { class: "muted" }, description)));
+  const element = h("fieldset", { class: "stack", style: { border: "none", padding: 0, margin: 0 } },
+    h("legend", { style: { fontWeight: "600", marginBottom: "8px" } }, "Des éléments existent déjà avec un contenu différent"),
+    choice("keep_existing", "Conserver l'existant", "Les éléments déjà présents ne sont pas modifiés ; seuls les nouveaux sont ajoutés.", true),
+    choice("overwrite", "Remplacer par le fichier", "Les éléments différents sont mis à jour avec le contenu du fichier (les valeurs ne sont remplacées que si le fichier en contient).", false),
+    blockersBox);
+  const currentPolicy = () => element.querySelector('input[name="conflict-policy"]:checked')?.value ?? "keep_existing";
+  const overwriteIsBlocked = () => currentPolicy() === "overwrite" && overwriteBlockers.length > 0;
+  element.addEventListener("change", () => {
+    blockersBox.toggleAttribute("hidden", !overwriteIsBlocked());
+    onChange?.();
+  });
+  return { element, currentPolicy, overwriteIsBlocked };
+}
+
 /** Dialogue d'export : choix d'inclure les valeurs saisies, puis téléchargement du fichier XML. */
 export function openExportDialog(component) {
   const includeValuesCheckbox = h("input", { type: "checkbox", id: "export-values", checked: true });
@@ -47,50 +86,28 @@ export function openImportDialog() {
   let xmlText = "";
   let preview = null;
 
-  const selectedPolicy = () => previewArea.querySelector('input[name="conflict-policy"]:checked')?.value ?? "keep_existing";
+  let policyControl = null;
+  const selectedPolicy = () => policyControl?.currentPolicy() ?? "keep_existing";
 
   /** Active le bouton d'import seulement si le fichier est importable avec la politique choisie. */
   const refreshImportButton = () => {
-    const overwriteBlocked = preview && selectedPolicy() === "overwrite" && preview.overwrite_blockers.length > 0;
-    importButton.disabled = !preview || preview.blocking_errors.length > 0 || overwriteBlocked;
-    previewArea.querySelector("[data-overwrite-blockers]")?.toggleAttribute("hidden", !overwriteBlocked);
+    importButton.disabled = !preview || preview.blocking_errors.length > 0 || (policyControl?.overwriteIsBlocked() ?? false);
   };
-
-  const policyChoice = (value, title, description, checked) =>
-    h("label", { class: "policy-choice" },
-      h("input", { type: "radio", name: "conflict-policy", value, checked, onChange: refreshImportButton }),
-      h("span", null, h("b", null, title), h("br"), h("span", { class: "muted" }, description)));
 
   /** Affiche l'aperçu : résumé, tableau des éléments, erreurs bloquantes et choix de politique. */
   const renderPreview = () => {
     const statusCount = (status) => preview.items.filter((item) => item.status === status).length;
-    const rows = preview.items.map((item) => {
-      const badge = STATUS_BADGES[item.status];
-      return h("tr", null,
-        h("td", null, KIND_LABELS[item.kind]),
-        h("td", null, h("code", null, item.name)),
-        h("td", null, h("span", { class: `badge ${badge.tone}` }, badge.label)),
-        h("td", { class: "wrap muted" }, item.detail));
-    });
+    policyControl = preview.blocking_errors.length === 0 && preview.has_differences
+      ? buildPolicyFieldset({ overwriteBlockers: preview.overwrite_blockers, onChange: refreshImportButton })
+      : null;
     previewArea.replaceChildren(...[
       h("div", { class: "exchange-summary" },
         h("b", null, preview.component_label), h("code", null, preview.component_name),
         h("span", { class: "badge" }, preview.includes_values ? "avec valeurs" : "sans valeurs"),
         h("span", { class: "muted" }, `${statusCount("new")} nouveau(x) · ${statusCount("identical")} identique(s) · ${statusCount("different")} différent(s)`)),
-      h("div", { class: "table-wrap" }, h("table", { class: "data-table" },
-        h("thead", null, h("tr", null, h("th", null, "Type"), h("th", null, "Nom"), h("th", null, "Statut"), h("th", null, "Détail"))),
-        h("tbody", null, rows))),
-      preview.blocking_errors.length > 0
-        ? h("div", { class: "stack" }, preview.blocking_errors.map((message) => errorBanner(message)))
-        : null,
-      preview.blocking_errors.length === 0 && preview.has_differences
-        ? h("fieldset", { class: "stack", style: { border: "none", padding: 0, margin: 0 } },
-            h("legend", { style: { fontWeight: "600", marginBottom: "8px" } }, "Des éléments existent déjà avec un contenu différent"),
-            policyChoice("keep_existing", "Conserver l'existant", "Les éléments déjà présents ne sont pas modifiés ; seuls les nouveaux sont ajoutés.", true),
-            policyChoice("overwrite", "Remplacer par le fichier", "Les éléments différents sont mis à jour avec le contenu du fichier (les valeurs ne sont remplacées que si le fichier en contient).", false),
-            h("div", { "data-overwrite-blockers": "", hidden: true, class: "stack" },
-              preview.overwrite_blockers.map((message) => errorBanner(message))))
-        : null,
+      buildItemsTable(preview.items),
+      preview.blocking_errors.length > 0 ? h("div", { class: "stack" }, preview.blocking_errors.map((message) => errorBanner(message))) : null,
+      policyControl?.element,
     ].filter(Boolean));
     refreshImportButton();
   };

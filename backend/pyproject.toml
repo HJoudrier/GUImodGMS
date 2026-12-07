@@ -10,6 +10,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Fichiers GDX : bibliothèque officielle GAMS Transfer (pas de licence requise). Ajoutez « gamspy_base » si GAMS n'est pas installé.
+gdx = ["gamsapi[transfer]>=50"]
 dev = ["pytest>=8", "httpx>=0.27"]
 
 [build-system]

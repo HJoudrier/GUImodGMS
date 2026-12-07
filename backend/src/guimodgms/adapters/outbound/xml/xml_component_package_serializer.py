@@ -22,6 +22,8 @@ Exemple (abrégé) :
       </outputs>
     </guimodgms-component>
 
+Sous-composants (facultatif) : un bloc <subcomponents> contient des <component name label color parent="…"/> ;
+un <parameter>/<output> se rattache à l'un d'eux avec l'attribut component="…" (sinon : le composant principal).
 Les index d'une valeur sont séparés par des virgules (interdites dans les éléments d'ensemble) ; vide pour un scalaire.
 Sécurité : tout DOCTYPE / ENTITY est refusé (pas d'expansion d'entités) et la taille du fichier est plafonnée.
 """
@@ -75,6 +77,15 @@ class XmlComponentPackageSerializer:
         })
         self._add_description(component, package.component.description)
 
+        if package.sub_components:
+            sub_components_element = ElementTree.SubElement(root, "subcomponents")
+            for sub_component in package.sub_components:
+                sub_element = ElementTree.SubElement(sub_components_element, "component", {
+                    "name": sub_component.name, "label": _clean(sub_component.label), "color": sub_component.color,
+                    "parent": sub_component.parent_component_name or package.component.name,
+                })
+                self._add_description(sub_element, sub_component.description)
+
         sets_element = ElementTree.SubElement(root, "sets")
         for set_definition in package.sets:
             attributes = {"name": set_definition.name, "label": _clean(set_definition.label),
@@ -91,6 +102,8 @@ class XmlComponentPackageSerializer:
         for parameter in package.parameters:
             attributes = {"name": parameter.name, "label": _clean(parameter.label), "unit": _clean(parameter.unit),
                           "default": "" if parameter.default_value is None else _format_number(parameter.default_value)}
+            if parameter.component_name not in (None, package.component.name):
+                attributes["component"] = parameter.component_name
             parameter_element = ElementTree.SubElement(parameters_element, "parameter", attributes)
             self._add_description(parameter_element, parameter.description)
             self._add_dimensions(parameter_element, parameter.dimension_set_names)
@@ -102,9 +115,10 @@ class XmlComponentPackageSerializer:
 
         outputs_element = ElementTree.SubElement(root, "outputs")
         for output in package.outputs:
-            output_element = ElementTree.SubElement(outputs_element, "output", {
-                "name": output.name, "label": _clean(output.label), "unit": _clean(output.unit),
-            })
+            output_attributes = {"name": output.name, "label": _clean(output.label), "unit": _clean(output.unit)}
+            if output.component_name not in (None, package.component.name):
+                output_attributes["component"] = output.component_name
+            output_element = ElementTree.SubElement(outputs_element, "output", output_attributes)
             self._add_description(output_element, output.description)
             self._add_dimensions(output_element, output.dimension_set_names)
 
@@ -151,6 +165,22 @@ class XmlComponentPackageSerializer:
             description=self._description(component_element), color=component_element.get("color", "#38BDF8"),
         )
         includes_values = root.get("includes-values") == "true"
+        sub_components = [
+            ComponentDefinition(
+                name=self._attribute(element, "name"), label=element.get("label") or self._attribute(element, "name"),
+                description=self._description(element), color=element.get("color", "#38BDF8"),
+                parent_component_name=(element.get("parent") or "").strip() or component.name,
+            )
+            for element in root.findall("subcomponents/component")
+        ]
+        known_component_names = {component.name, *(c.name for c in sub_components)}
+
+        def owner_of(element: ElementTree.Element) -> str:
+            """Composant auquel se rattache un paramètre ou une sortie (le principal par défaut)."""
+            owner_name = (element.get("component") or "").strip() or component.name
+            if owner_name not in known_component_names:
+                raise ValidationFailure(f"« {element.get('name')} » référence le composant inconnu « {owner_name} ».")
+            return owner_name
 
         sets = [self._read_set(element) for element in root.findall("sets/set")]
         parameters, parameter_values = [], {}
@@ -158,7 +188,7 @@ class XmlComponentPackageSerializer:
             parameter = ParameterDefinition(
                 name=self._attribute(element, "name"), label=element.get("label") or self._attribute(element, "name"),
                 unit=element.get("unit", ""), description=self._description(element),
-                dimension_set_names=self._dimensions(element), component_name=component.name,
+                dimension_set_names=self._dimensions(element), component_name=owner_of(element),
                 default_value=self._optional_number(element.get("default"), f"valeur par défaut de {element.get('name')}"),
             )
             parameters.append(parameter)
@@ -168,11 +198,14 @@ class XmlComponentPackageSerializer:
             OutputDefinition(
                 name=self._attribute(element, "name"), label=element.get("label") or self._attribute(element, "name"),
                 unit=element.get("unit", ""), description=self._description(element),
-                dimension_set_names=self._dimensions(element), component_name=component.name,
+                dimension_set_names=self._dimensions(element), component_name=owner_of(element),
             )
             for element in root.findall("outputs/output")
         ]
-        return ComponentPackage(component, sets, parameters, outputs, parameter_values, includes_values)
+        return ComponentPackage(
+            component=component, sets=sets, sub_components=sub_components, parameters=parameters, outputs=outputs,
+            parameter_values=parameter_values, includes_values=includes_values,
+        )
 
     @staticmethod
     def _attribute(element: ElementTree.Element, name: str) -> str:

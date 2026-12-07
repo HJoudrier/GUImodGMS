@@ -40,6 +40,8 @@ class ComponentDefinition:
     label: str
     description: str = ""
     color: str = "#38BDF8"
+    # Sous-composant facultatif : nom du composant parent (None = composant de premier niveau).
+    parent_component_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -140,7 +142,49 @@ class ComponentPackage:
 
     component: ComponentDefinition
     sets: list[SetDefinition] = field(default_factory=list)
+    # Sous-composants (tous niveaux) emportés avec le composant, parents avant enfants.
+    sub_components: list[ComponentDefinition] = field(default_factory=list)
     parameters: list[ParameterDefinition] = field(default_factory=list)
     outputs: list[OutputDefinition] = field(default_factory=list)
     parameter_values: dict[str, IndexedValues] = field(default_factory=dict)
     includes_values: bool = False
+
+
+@dataclass(frozen=True)
+class GdxSetSymbol:
+    """Ensemble à une dimension lu dans / écrit vers un fichier GDX."""
+
+    name: str
+    description: str
+    # « * » (univers) ou nom de l'ensemble parent déclaré comme domaine.
+    parent_name: str
+    elements: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class GdxDataSymbol:
+    """Paramètre, ou variable (valeur « level » seulement), lu dans / écrit vers un fichier GDX."""
+
+    name: str
+    kind: str  # "parameter" | "variable"
+    description: str
+    domain_names: tuple[str, ...]  # un nom d'ensemble par dimension, ou « * » si le domaine n'est pas typé
+    records: dict[tuple[str, ...], float]
+
+
+@dataclass(frozen=True)
+class GdxUnsupportedSymbol:
+    """Symbole d'un GDX que l'application ne sait pas importer (équation, ensemble multidimensionnel, alias…)."""
+
+    name: str
+    kind: str
+    reason: str
+
+
+@dataclass
+class GdxContent:
+    """Contenu utile d'un fichier GDX."""
+
+    sets: list[GdxSetSymbol] = field(default_factory=list)
+    data_symbols: list[GdxDataSymbol] = field(default_factory=list)
+    unsupported: list[GdxUnsupportedSymbol] = field(default_factory=list)

@@ -29,7 +29,8 @@ CREATE TABLE IF NOT EXISTS sets (
     parent_set_name TEXT, is_time_axis INTEGER NOT NULL DEFAULT 0, elements_json TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS components (
-    name TEXT PRIMARY KEY, label TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', color TEXT NOT NULL
+    name TEXT PRIMARY KEY, label TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', color TEXT NOT NULL,
+    parent_component_name TEXT
 );
 CREATE TABLE IF NOT EXISTS parameters (
     name TEXT PRIMARY KEY, label TEXT NOT NULL, unit TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '',
@@ -73,6 +74,10 @@ class SqliteRepository:
         database_path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as connection:
             connection.executescript(DATABASE_SCHEMA)
+            # Migration : les bases créées avant les sous-composants n'ont pas la colonne du composant parent.
+            component_columns = {row["name"] for row in connection.execute("PRAGMA table_info(components)")}
+            if "parent_component_name" not in component_columns:
+                connection.execute("ALTER TABLE components ADD COLUMN parent_component_name TEXT")
 
     def _connect(self) -> sqlite3.Connection:
         """Ouvre une connexion neuve (dictionnaire de lignes, clés étrangères non utilisées volontairement)."""
@@ -130,7 +135,8 @@ class SqliteRepository:
     def _row_to_component(row: sqlite3.Row) -> ComponentDefinition:
         """Convertit une ligne SQL en `ComponentDefinition`."""
         return ComponentDefinition(
-            name=row["name"], label=row["label"], description=row["description"], color=row["color"]
+            name=row["name"], label=row["label"], description=row["description"], color=row["color"],
+            parent_component_name=row["parent_component_name"],
         )
 
     def list_components(self) -> list[ComponentDefinition]:
@@ -142,10 +148,10 @@ class SqliteRepository:
 
     def save_component(self, component: ComponentDefinition) -> None:
         self._execute(
-            """INSERT INTO components (name, label, description, color) VALUES (?, ?, ?, ?)
+            """INSERT INTO components (name, label, description, color, parent_component_name) VALUES (?, ?, ?, ?, ?)
                ON CONFLICT(name) DO UPDATE SET label=excluded.label, description=excluded.description,
-               color=excluded.color""",
-            (component.name, component.label, component.description, component.color),
+               color=excluded.color, parent_component_name=excluded.parent_component_name""",
+            (component.name, component.label, component.description, component.color, component.parent_component_name),
         )
 
     def delete_component(self, component_name: str) -> None:

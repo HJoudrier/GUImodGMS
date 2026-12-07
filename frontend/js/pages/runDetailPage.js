@@ -1,5 +1,6 @@
 // Résultats d'un calcul : toutes les sorties, regroupées par composant.
 
+import { componentPathLabel, componentsDepthFirst } from "../componentTree.js";
 import { api } from "../api.js";
 import { Scope, h, setChildren } from "../dom.js";
 import { createOutputCard } from "../components/cards.js";
@@ -28,7 +29,7 @@ export async function mountRunDetailPage(outlet, { params }) {
     const study = state.study;
     const outputsOfRun = study.outputs.filter((output) => availableOutputNames.includes(output.name));
     const groups = [
-      ...study.components.map((component) => ({ key: component.name, title: component.label, color: component.color, outputs: outputsOfRun.filter((o) => o.component_name === component.name) })),
+      ...componentsDepthFirst(study.components).map(({ component }) => ({ key: component.name, title: componentPathLabel(study.components, component.name), color: component.color, outputs: outputsOfRun.filter((o) => o.component_name === component.name) })),
       { key: "_unassigned", title: "Non rattachés", color: null, outputs: outputsOfRun.filter((o) => o.component_name === null || !state.componentsByName.has(o.component_name)) },
     ].filter((group) => group.outputs.length > 0);
 

@@ -29,6 +29,17 @@ async function sendRequest(method, path, body) {
   return response.status === 204 ? undefined : response.json();
 }
 
+/** Encode un fichier binaire (ex. GDX) en base64 pour l'envoyer dans une requête JSON. */
+export async function encodeFileToBase64(file) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const chunkSize = 0x8000; // évite de dépasser la limite d'arguments de fromCharCode
+  let binary = "";
+  for (let start = 0; start < bytes.length; start += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(start, start + chunkSize));
+  }
+  return btoa(binary);
+}
+
 export const api = {
   getStudy: () => sendRequest("GET", "/study"),
 
@@ -44,6 +55,12 @@ export const api = {
   componentExportUrl: (name, includeValues) => `/api/components/${encodeURIComponent(name)}/export?include_values=${includeValues}`,
   previewComponentImport: (xmlText) => sendRequest("POST", "/components/import/preview", { xml_text: xmlText }),
   importComponent: (xmlText, conflictPolicy) => sendRequest("POST", "/components/import", { xml_text: xmlText, conflict_policy: conflictPolicy }),
+
+  /** Adresse de téléchargement du GDX de l'étude ; avec `runId`, il contient aussi les sorties de ce calcul. */
+  gdxExportUrl: (runId) => `/api/gdx/export${runId ? `?run_id=${encodeURIComponent(runId)}` : ""}`,
+  inspectGdx: (gdxBase64) => sendRequest("POST", "/gdx/inspect", { gdx_base64: gdxBase64 }),
+  previewGdxImport: (gdxBase64, selection) => sendRequest("POST", "/gdx/import/preview", { gdx_base64: gdxBase64, selection }),
+  importGdx: (gdxBase64, selection, fileName) => sendRequest("POST", "/gdx/import", { gdx_base64: gdxBase64, selection, file_name: fileName }),
 
   createParameter: (parameter) => sendRequest("POST", "/parameters", parameter),
   updateParameter: (parameter) => sendRequest("PUT", `/parameters/${parameter.name}`, parameter),

@@ -1,6 +1,7 @@
 // Page d'un composant : ses paramètres (saisie et courbes) et ses sorties (résultats d'un calcul).
 
 import { api } from "../api.js";
+import { childComponents, componentPath } from "../componentTree.js";
 import { Scope, h } from "../dom.js";
 import { icon } from "../icons.js";
 import { createOutputCard, createParameterCard } from "../components/cards.js";
@@ -62,23 +63,39 @@ export async function mountComponentPage(outlet, { params, query }) {
       ? emptyState({ title: "Aucune sortie déclarée", description: "Déclarez les variables ou paramètres GAMS à récupérer après le calcul." })
       : outputs.map((output) => createOutputCard(output, selectedRunId, true, scope)));
 
+  const subComponents = isUnassigned ? [] : childComponents(study.components, componentName);
+  const countOwn = (items, name) => items.filter((item) => item.component_name === name).length;
+  const subComponentsSection = isUnassigned ? null : h("section", { "aria-labelledby": "sub-components-title", class: "stack" },
+    h("div", { class: "page-actions between", style: { alignItems: "center" } },
+      h("h2", { id: "sub-components-title" }, subComponents.length > 0 ? `Sous-composants (${subComponents.length})` : "Sous-composants"),
+      h("button", { type: "button", class: "button", onClick: () => openComponentDialog({ parentName: componentName }) }, icon("plus", 16), " Ajouter un sous-composant")),
+    subComponents.length === 0
+      ? h("p", { class: "muted" }, "Facultatif : un sous-composant détaille une partie de ce composant (par exemple « Batteries » dans « Stockage »).")
+      : h("div", { class: "component-grid" }, subComponents.map((sub) =>
+          h("a", { href: `/components/${sub.name}`, class: "card component-card", style: { "--component-color": sub.color } },
+            h("div", { class: "title-block" }, h("h3", null, sub.label), sub.description ? h("p", { class: "muted", style: { fontSize: "0.85rem" } }, sub.description) : null),
+            h("div", { class: "counts" }, h("span", null, h("b", null, String(countOwn(study.parameters, sub.name))), " paramètres"), h("span", null, h("b", null, String(countOwn(study.outputs, sub.name))), " sorties"))))));
+
   const actions = isUnassigned ? null : [
     h("button", { type: "button", class: "button", onClick: () => openExportDialog(component) }, icon("download", 16), " Exporter (XML)"),
     h("button", { type: "button", class: "button", onClick: () => openComponentDialog({ existing: component }) }, icon("pencil", 16), " Modifier"),
     h("button", { type: "button", class: "button danger", onClick: () => confirmDialog({
       title: "Supprimer le composant", confirmLabel: "Supprimer",
-      message: ["Supprimer ", h("b", null, title), ` ? Ses ${parameters.length} paramètre(s) et ${outputs.length} sortie(s) sont conservés mais deviennent « non rattachés ».`],
+      message: ["Supprimer ", h("b", null, title), ` ? Ses ${parameters.length} paramètre(s) et ${outputs.length} sortie(s) sont conservés mais deviennent « non rattachés ».`, subComponents.length > 0 ? ` Ses ${subComponents.length} sous-composant(s) remontent d'un niveau.` : ""],
       onConfirm: async () => { await api.deleteComponent(componentName); await reloadStudyAndRefreshViews(); await navigate("/"); },
     }) }, icon("trash", 16), " Supprimer"),
   ];
 
   outlet.append(h("div", { class: "page" },
     pageHeader({
-      breadcrumb: h("div", { class: "breadcrumb" }, h("a", { href: "/" }, "Vue d'ensemble"), " / Composants"),
+      breadcrumb: h("div", { class: "breadcrumb" }, h("a", { href: "/" }, "Vue d'ensemble"), " / ",
+        isUnassigned ? "Composants" : componentPath(study.components, componentName).slice(0, -1).map((ancestor) => [h("a", { href: `/components/${ancestor.name}` }, ancestor.label), " / "]),
+        isUnassigned ? null : "Composant"),
       title: [component ? h("span", { class: "color-dot", style: { background: component.color, width: "14px", height: "14px", display: "inline-block", marginRight: "12px" }, "aria-hidden": "true" }) : null, title],
       subtitle: isUnassigned ? "Paramètres et sorties qui ne sont rattachés à aucun composant." : component.description || "Aucune description.",
       actions,
     }),
+    subComponentsSection,
     h("div", { class: "tabs", role: "tablist", "aria-label": "Contenu du composant" }, tab("parameters", "Paramètres", parameters.length), tab("outputs", "Sorties", outputs.length)),
     activeTab === "parameters" ? parametersPanel : outputsPanel,
   ));

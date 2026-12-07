@@ -1,5 +1,6 @@
 // Cadre de l'application : barre latérale de navigation et zone de contenu.
 
+import { componentsDepthFirst } from "../componentTree.js";
 import { h, setChildren } from "../dom.js";
 import { icon } from "../icons.js";
 import { state } from "../state.js";
@@ -12,10 +13,10 @@ export function createLayout() {
   const shell = h("div", { class: "app-shell" }, h("a", { class: "skip-link", href: "#main-content" }, "Aller au contenu"), sidebar, outlet);
 
   /** Lien de navigation ; `aria-current="page"` si l'URL courante correspond. */
-  const navLink = (href, children, { exact = false } = {}) => {
+  const navLink = (href, children, { exact = false, depth = 0 } = {}) => {
     const path = window.location.pathname;
     const isCurrent = exact ? path === href : path === href || path.startsWith(`${href}/`);
-    return h("li", null, h("a", { href, class: "nav-link", "aria-current": isCurrent ? "page" : null }, children));
+    return h("li", null, h("a", { href, class: "nav-link", style: depth > 0 ? { paddingLeft: `calc(var(--space-3) + ${depth * 16}px)` } : undefined, "aria-current": isCurrent ? "page" : null }, children));
   };
 
   /** Redessine la barre latérale (composants, thème, lien actif). */
@@ -42,8 +43,8 @@ export function createLayout() {
       h("nav", { "aria-label": "Composants" },
         h("div", { class: "nav-section-title" }, "Composants"),
         h("ul", { class: "nav-list" },
-          (study?.components ?? []).map((component) =>
-            navLink(`/components/${component.name}`, [h("span", { class: "color-dot", style: { background: component.color }, "aria-hidden": "true" }), ` ${component.label}`])),
+          componentsDepthFirst(study?.components ?? []).map(({ component, depth }) =>
+            navLink(`/components/${component.name}`, [h("span", { class: "color-dot", style: { background: component.color }, "aria-hidden": "true" }), ` ${component.label}`], { depth })),
           hasUnassigned ? navLink("/components/_unassigned", [icon("box"), " Non rattachés"]) : null,
         )),
       h("div", { class: "sidebar-footer" }, themeButton),

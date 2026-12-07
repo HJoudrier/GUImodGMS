@@ -223,3 +223,15 @@ pre.code-block { margin: 0; padding: var(--space-4); background: var(--color-bac
 .policy-choice input { width: 18px; height: 18px; margin-top: 2px; accent-color: var(--color-accent); flex: none; }
 .policy-choice.disabled { opacity: 0.55; cursor: not-allowed; }
 .data-table td.wrap { white-space: normal; }
+
+/* ---------- Import / export GDX ---------- */
+.gdx-section { display: flex; flex-direction: column; gap: var(--space-3); }
+.gdx-section h3 { margin: 0; }
+.gdx-table td { vertical-align: middle; }
+.gdx-table .input, .gdx-table .select { min-height: 34px; min-width: 150px; }
+.gdx-table td.wrap { white-space: normal; min-width: 180px; }
+.gdx-toolbar { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: flex-end; }
+.gdx-toolbar .field { min-width: 220px; }
+.gdx-dim-inputs { display: flex; flex-direction: column; gap: 4px; }
+.gdx-dim-inputs .input { font-family: var(--font-mono); font-size: 0.8rem; }
+.dialog .tab-note { font-size: 0.85rem; }

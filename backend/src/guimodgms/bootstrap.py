@@ -9,9 +9,13 @@ from pathlib import Path
 from guimodgms.adapters.outbound.demo.demo_dispatch_runner import DemoDispatchRunner
 from guimodgms.adapters.outbound.gams.gams_command_line_runner import GamsCommandLineRunner
 from guimodgms.adapters.outbound.gams.gams_input_renderer import GamsIncludeFileRenderer
+from guimodgms.adapters.outbound.gdx.gams_transfer_gdx_gateway import GamsTransferGdxGateway
 from guimodgms.adapters.outbound.persistence.sqlite_repository import SqliteRepository
 from guimodgms.adapters.outbound.xml.xml_component_package_serializer import XmlComponentPackageSerializer
+from guimodgms.application.ports.gdx_file_gateway import GdxFileGateway
 from guimodgms.application.use_cases.component_exchange_use_cases import ComponentExchangeUseCases
+from guimodgms.application.use_cases.gdx_exchange_use_cases import GdxExchangeUseCases
+from guimodgms.application.use_cases.study_fragment_importer import StudyFragmentImporter
 from guimodgms.application.use_cases.parameter_value_use_cases import ParameterValueUseCases
 from guimodgms.application.use_cases.run_use_cases import RunUseCases
 from guimodgms.application.use_cases.structure_use_cases import StructureUseCases
@@ -25,26 +29,36 @@ class ApplicationContainer:
     parameter_value_use_cases: ParameterValueUseCases
     run_use_cases: RunUseCases
     component_exchange_use_cases: ComponentExchangeUseCases
+    gdx_exchange_use_cases: GdxExchangeUseCases
 
 
-def build_application_container(data_directory: Path, background_executor: Executor | None = None) -> ApplicationContainer:
+def build_application_container(
+    data_directory: Path, background_executor: Executor | None = None, gdx_gateway: GdxFileGateway | None = None
+) -> ApplicationContainer:
     """Assemble dépôts, exécuteurs de calcul et cas d'usage.
 
     `data_directory` contient la base SQLite (`study.sqlite3`) et un dossier par calcul (`runs/<id>`).
-    `background_executor` est remplaçable (les tests utilisent un exécuteur synchrone).
+    `background_executor` et `gdx_gateway` sont remplaçables (les tests utilisent un exécuteur synchrone et un GDX simulé).
     """
     repository = SqliteRepository(data_directory / "study.sqlite3")
     input_renderer = GamsIncludeFileRenderer()
     structure_use_cases = StructureUseCases(repository, repository)
     parameter_value_use_cases = ParameterValueUseCases(repository, repository)
+    fragment_importer = StudyFragmentImporter(repository, repository, structure_use_cases, parameter_value_use_cases)
     return ApplicationContainer(
         structure_use_cases=structure_use_cases,
         parameter_value_use_cases=parameter_value_use_cases,
+        gdx_exchange_use_cases=GdxExchangeUseCases(
+            structure_repository=repository,
+            value_repository=repository,
+            run_repository=repository,
+            importer=fragment_importer,
+            gdx_gateway=gdx_gateway or GamsTransferGdxGateway(lambda: repository.load_run_settings().gams_executable_path),
+        ),
         component_exchange_use_cases=ComponentExchangeUseCases(
             structure_repository=repository,
             value_repository=repository,
-            structure_use_cases=structure_use_cases,
-            parameter_value_use_cases=parameter_value_use_cases,
+            importer=fragment_importer,
             serializer=XmlComponentPackageSerializer(),
         ),
         run_use_cases=RunUseCases(

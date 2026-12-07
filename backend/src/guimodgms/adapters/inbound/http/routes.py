@@ -2,12 +2,20 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 from urllib.parse import quote
 
 from fastapi import APIRouter, Response
 
 from guimodgms.adapters.inbound.http.schemas import (
     ComponentFileSchema,
+    GdxFileSchema,
+    GdxImportRequestSchema,
+    GdxImportResultSchema,
+    GdxInspectionSchema,
+    GdxPreviewRequestSchema,
+    GdxPreviewSchema,
     ComponentImportSchema,
     ComponentSchema,
     CsvImportSchema,
@@ -25,6 +33,7 @@ from guimodgms.adapters.inbound.http.schemas import (
     ValuesResponseSchema,
 )
 from guimodgms.application.use_cases.component_exchange_use_cases import ComponentExchangeUseCases
+from guimodgms.application.use_cases.gdx_exchange_use_cases import GdxExchangeUseCases
 from guimodgms.application.use_cases.parameter_value_use_cases import ParameterValueUseCases
 from guimodgms.application.use_cases.run_use_cases import RunUseCases
 from guimodgms.application.use_cases.structure_use_cases import StructureUseCases
@@ -36,6 +45,7 @@ def build_api_router(
     parameter_values: ParameterValueUseCases,
     runs: RunUseCases,
     component_exchange: ComponentExchangeUseCases,
+    gdx_exchange: GdxExchangeUseCases,
 ) -> APIRouter:
     """Construit le routeur de l'API en lui injectant les cas d'usage (aucun état global)."""
     router = APIRouter(prefix="/api")
@@ -109,6 +119,35 @@ def build_api_router(
         """Importe un fichier XML de composant selon la politique choisie pour les éléments déjà présents."""
         return ImportResultSchema.from_domain(
             component_exchange.import_component(payload.xml_text, payload.conflict_policy)
+        )
+
+    # ------------------------------------------------------------------ fichiers GDX
+
+    @router.get("/gdx/export")
+    def export_gdx(run_id: str | None = None):
+        """Télécharge un GDX avec tous les ensembles et paramètres (et, avec `run_id`, les sorties de ce calcul)."""
+        return Response(
+            content=gdx_exchange.export_study(run_id), media_type="application/octet-stream",
+            headers={"Content-Disposition": 'attachment; filename="etude.gdx"'},
+        )
+
+    @router.post("/gdx/inspect", response_model=GdxInspectionSchema)
+    def inspect_gdx(payload: GdxFileSchema):
+        """Liste les ensembles, paramètres et variables d'un fichier GDX (rien n'est importé)."""
+        return GdxInspectionSchema.from_domain(gdx_exchange.inspect_file(_decode_gdx(payload.gdx_base64)))
+
+    @router.post("/gdx/import/preview", response_model=GdxPreviewSchema)
+    def preview_gdx_import(payload: GdxPreviewRequestSchema):
+        """Valide la sélection faite dans un GDX sans rien modifier."""
+        return GdxPreviewSchema.from_domain(
+            gdx_exchange.preview_import(_decode_gdx(payload.gdx_base64), payload.selection.to_domain())
+        )
+
+    @router.post("/gdx/import", response_model=GdxImportResultSchema)
+    def import_gdx(payload: GdxImportRequestSchema):
+        """Importe les symboles choisis d'un fichier GDX."""
+        return GdxImportResultSchema.from_domain(
+            gdx_exchange.import_file(_decode_gdx(payload.gdx_base64), payload.selection.to_domain(), payload.file_name)
         )
 
     # ------------------------------------------------------------------ paramètres
@@ -217,6 +256,14 @@ def build_api_router(
         return ValuesResponseSchema.from_domain(output_name, dimension_set_names, values)
 
     return router
+
+
+def _decode_gdx(gdx_base64: str) -> bytes:
+    """Décode le fichier GDX reçu en base64 ; un contenu invalide est signalé comme une erreur de validation."""
+    try:
+        return base64.b64decode(gdx_base64, validate=True)
+    except (binascii.Error, ValueError) as error:
+        raise ValidationFailure("Le contenu du fichier GDX n'est pas un base64 valide.") from error
 
 
 def _ensure_same_name(name_in_path: str, name_in_body: str) -> None:

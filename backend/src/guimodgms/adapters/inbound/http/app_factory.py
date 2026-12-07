@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from guimodgms.adapters.inbound.http.routes import build_api_router
 from guimodgms.bootstrap import ApplicationContainer
-from guimodgms.domain.errors import ConflictError, EntityNotFoundError, ValidationFailure
+from guimodgms.domain.errors import ConflictError, EntityNotFoundError, ExternalToolUnavailableError, ValidationFailure
 
 
 # Types MIME imposés pour l'interface statique : `mimetypes` lit parfois le registre du système (Windows) et peut
@@ -45,12 +45,18 @@ def create_http_app(container: ApplicationContainer, frontend_directory: Path | 
         """Conflit avec l'existant (nom pris, élément utilisé) → 409."""
         return JSONResponse(status_code=409, content={"detail": str(error)})
 
+    @app.exception_handler(ExternalToolUnavailableError)
+    async def handle_tool_unavailable(request: Request, error: ExternalToolUnavailableError) -> JSONResponse:
+        """Outil externe absent (ex. GAMS Transfer) → 503 avec la marche à suivre."""
+        return JSONResponse(status_code=503, content={"detail": str(error)})
+
     app.include_router(
         build_api_router(
             container.structure_use_cases,
             container.parameter_value_use_cases,
             container.run_use_cases,
             container.component_exchange_use_cases,
+            container.gdx_exchange_use_cases,
         )
     )
 

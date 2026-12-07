@@ -1,5 +1,6 @@
 // Création / modification de la définition d'un paramètre d'entrée ou d'une sortie (même formulaire, champs voisins).
 
+import { componentTreeOptions } from "../componentTree.js";
 import { api } from "../api.js";
 import { h, setChildren } from "../dom.js";
 import { icon } from "../icons.js";
@@ -26,7 +27,7 @@ export function openDefinitionDialog({ kind, existing, defaultComponentName = nu
   const defaultValueInput = h("input", { id: "definition-default", class: "input mono", inputmode: "decimal", value: existing?.default_value ?? "", placeholder: "ex. 0.95" });
   const componentSelect = selectElement({
     id: "definition-component",
-    options: [{ value: "", label: "— non rattaché —" }, ...components.map((c) => ({ value: c.name, label: c.label }))],
+    options: [{ value: "", label: "— non rattaché —" }, ...componentTreeOptions(components)],
     value: existing?.component_name ?? defaultComponentName ?? "",
   });
 

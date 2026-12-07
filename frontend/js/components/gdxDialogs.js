@@ -1,0 +1,302 @@
+// Fichiers GDX : produire un GDX avec les données de l'étude, ou lire un GDX en choisissant ce qu'on importe.
+
+import { api, encodeFileToBase64 } from "../api.js";
+import { componentTreeOptions } from "../componentTree.js";
+import { h } from "../dom.js";
+import { icon } from "../icons.js";
+import { reloadStudyAndRefreshViews, state } from "../state.js";
+import { slugifyToIdentifier } from "../text.js";
+import { buildItemsTable, buildPolicyFieldset } from "./componentExchangeDialogs.js";
+import { formatDateTime } from "./runWidgets.js";
+import { createErrorBox, errorBanner, field, infoBanner, openDialog, runWithBusyButton, selectElement } from "./ui.js";
+
+const PREVIEW_DELAY_MILLISECONDS = 350;
+const ROLE_OPTIONS = [{ value: "parameter", label: "Paramètre d'entrée" }, { value: "output", label: "Sortie (résultat)" }];
+
+// ---------------------------------------------------------------------- export
+
+/** Dialogue d'export : le GDX contient tous les ensembles et paramètres ; on peut y ajouter les sorties d'un calcul. */
+export async function openGdxExportDialog() {
+  let runs = [];
+  try { runs = (await api.listRuns()).filter((run) => run.status === "succeeded"); } catch { /* export possible sans les calculs */ }
+  const runSelectElement = selectElement({
+    id: "gdx-export-run",
+    options: [{ value: "", label: "Sans résultats (ensembles et paramètres seulement)" },
+      ...runs.map((run) => ({ value: run.run_id, label: `${run.label} · ${formatDateTime(run.created_at)}` }))],
+    value: runs[0]?.run_id ?? "",
+  });
+  const downloadLink = h("a", { class: "button primary", download: "etude.gdx", href: api.gdxExportUrl(runSelectElement.value) },
+    icon("download", 16), " Télécharger le fichier GDX");
+  runSelectElement.addEventListener("change", () => downloadLink.setAttribute("href", api.gdxExportUrl(runSelectElement.value)));
+  const closeButton = h("button", { type: "button", class: "button" }, "Fermer");
+  const { close } = openDialog({
+    title: "Exporter l'étude en GDX",
+    body: [
+      h("p", { class: "muted" }, "Le fichier contient tous les ensembles (sous-ensembles compris) et tous les paramètres avec leurs valeurs saisies. Les sorties d'un calcul peuvent être ajoutées sous forme de variables."),
+      field({ id: "gdx-export-run", label: "Résultats à inclure", control: runSelectElement }),
+      infoBanner("Nécessite la bibliothèque GAMS Transfer : py -m pip install gamsapi[transfer]"),
+    ],
+    footer: [closeButton, downloadLink],
+  });
+  closeButton.addEventListener("click", close);
+  downloadLink.addEventListener("click", () => setTimeout(close, 400));
+}
+
+// ---------------------------------------------------------------------- import
+
+/** Dialogue d'import : lire le fichier, choisir ensembles / paramètres / variables, leur rôle et leur composant, vérifier, importer. */
+export function openGdxImportDialog() {
+  const errorBox = createErrorBox();
+  const content = h("div", { class: "stack-lg" });
+  const fileInput = h("input", { id: "gdx-file", type: "file", accept: ".gdx", class: "input", style: { paddingTop: "7px" } });
+  const closeButton = h("button", { type: "button", class: "button" }, "Fermer");
+  const importButton = h("button", { type: "button", class: "button primary", disabled: true }, icon("upload", 16), " Importer la sélection");
+
+  let gdxBase64 = "";
+  let fileName = "";
+  let inspection = null;
+  const selectedSets = new Map(); // nom -> { isTimeAxis }
+  const selectedSymbols = new Map(); // nom -> { role, componentName, dimensionNames }
+  const newComponents = []; // composants créés pour l'occasion : { name, label, parent_component_name }
+  let defaultComponentName = "";
+  let policyControl = null;
+  let preview = null;
+  let previewTimer = null;
+  let previewToken = 0;
+  const componentSelects = []; // sélecteurs à rafraîchir quand on ajoute un composant
+  const previewArea = h("div", { class: "stack-lg", "aria-live": "polite" });
+
+  /** Composants proposés comme destination : ceux de l'étude et ceux créés dans ce dialogue. */
+  const allComponents = () => [...state.study.components, ...newComponents];
+  const componentOptions = () => [{ value: "", label: "— non rattaché —" }, ...componentTreeOptions(allComponents())];
+
+  /** Remplace les options d'un sélecteur de composant en gardant sa valeur. */
+  const refreshComponentSelect = (select) => {
+    const current = select.value;
+    select.replaceChildren(...componentOptions().map((option) => h("option", { value: option.value }, option.label)));
+    select.value = allComponents().some((c) => c.name === current) ? current : "";
+  };
+
+  const buildSelection = () => ({
+    sets: [...selectedSets].map(([name, choice]) => ({ name, is_time_axis: choice.isTimeAxis })),
+    symbols: [...selectedSymbols].map(([name, choice]) => ({
+      name, role: choice.role, component_name: choice.componentName || null, dimension_set_names: choice.dimensionNames,
+    })),
+    new_components: newComponents,
+    conflict_policy: policyControl?.currentPolicy() ?? "keep_existing",
+  });
+
+  // ------------------------------------------------------------ aperçu (déclenché à chaque changement, avec délai)
+
+  const refreshImportButton = () => {
+    importButton.disabled = !preview || preview.blocking_errors.length > 0 || (policyControl?.overwriteIsBlocked() ?? false);
+  };
+
+  const renderPreview = () => {
+    const hasSelection = selectedSets.size + selectedSymbols.size > 0;
+    if (!hasSelection) {
+      policyControl = null;
+      previewArea.replaceChildren(h("p", { class: "muted" }, "Cochez au moins un ensemble, paramètre ou variable pour voir ce qui sera importé."));
+      return refreshImportButton();
+    }
+    policyControl = preview.blocking_errors.length === 0 && preview.has_differences
+      ? buildPolicyFieldset({ overwriteBlockers: preview.overwrite_blockers, onChange: refreshImportButton })
+      : null;
+    previewArea.replaceChildren(...[
+      h("h3", null, "Ce qui sera importé"),
+      buildItemsTable(preview.items),
+      preview.blocking_errors.length > 0 ? h("div", { class: "stack" }, preview.blocking_errors.map((message) => errorBanner(message))) : null,
+      policyControl?.element,
+    ].filter(Boolean));
+    refreshImportButton();
+  };
+
+  const schedulePreview = () => {
+    preview = null;
+    importButton.disabled = true;
+    clearTimeout(previewTimer);
+    if (selectedSets.size + selectedSymbols.size === 0) return renderPreview();
+    previewTimer = setTimeout(async () => {
+      const token = ++previewToken;
+      try {
+        const result = await api.previewGdxImport(gdxBase64, buildSelection());
+        if (token !== previewToken) return; // une sélection plus récente a pris le relais
+        preview = result;
+        errorBox.clear();
+        renderPreview();
+      } catch (error) {
+        if (token === previewToken) errorBox.show(error);
+      }
+    }, PREVIEW_DELAY_MILLISECONDS);
+  };
+
+  // ------------------------------------------------------------ ensembles
+
+  const buildSetsSection = () => {
+    const rows = inspection.sets.map((setInfo) => {
+      const timeAxisCheckbox = h("input", { type: "checkbox", disabled: true, "aria-label": `${setInfo.name} est un axe de temps`,
+        onChange: (event) => { selectedSets.get(setInfo.name).isTimeAxis = event.target.checked; schedulePreview(); } });
+      const checkbox = h("input", { type: "checkbox", "aria-label": `Importer l'ensemble ${setInfo.name}`, onChange: (event) => {
+        if (event.target.checked) selectedSets.set(setInfo.name, { isTimeAxis: timeAxisCheckbox.checked });
+        else selectedSets.delete(setInfo.name);
+        timeAxisCheckbox.disabled = !event.target.checked;
+        schedulePreview();
+      } });
+      return h("tr", null,
+        h("td", null, checkbox), h("td", null, h("code", null, setInfo.name)), h("td", { class: "wrap muted" }, setInfo.description),
+        h("td", null, setInfo.parent_name === "*" ? "—" : h("code", null, setInfo.parent_name)),
+        h("td", { class: "number" }, String(setInfo.element_count)),
+        h("td", null, setInfo.exists_in_study ? h("span", { class: "badge warning" }, "existe déjà") : null),
+        h("td", null, timeAxisCheckbox));
+    });
+    return h("section", { class: "gdx-section" },
+      h("h3", null, `Ensembles (${inspection.sets.length})`),
+      h("p", { class: "muted tab-note" }, "Les ensembles dont dépendent les paramètres choisis sont ajoutés automatiquement ; cochez-les ici pour les importer seuls ou marquer un axe de temps."),
+      inspection.sets.length === 0 ? h("p", { class: "muted" }, "Aucun ensemble à une dimension dans ce fichier.")
+        : h("div", { class: "table-wrap" }, h("table", { class: "data-table gdx-table" },
+          h("thead", null, h("tr", null, h("th", null, "Importer"), h("th", null, "Nom"), h("th", null, "Description"), h("th", null, "Parent"), h("th", { class: "number" }, "Éléments"), h("th", null, ""), h("th", null, "Axe de temps"))),
+          h("tbody", null, rows))));
+  };
+
+  // ------------------------------------------------------------ paramètres et variables
+
+  const buildSymbolRow = (symbolInfo) => {
+    const dimensionInputs = symbolInfo.domain_names.map((domainName, position) =>
+      domainName === "*"
+        ? h("input", { class: "input", list: "gdx-set-names", value: `${symbolInfo.name}_dim${position + 1}`, "aria-label": `Ensemble pour la dimension ${position + 1} de ${symbolInfo.name}`,
+            title: "Nom d'un ensemble existant, ou d'un nouvel ensemble créé à partir des éléments du fichier",
+            onInput: () => { const choice = selectedSymbols.get(symbolInfo.name); if (choice) { choice.dimensionNames[position] = dimensionInputs[position].value.trim(); schedulePreview(); } } })
+        : h("code", null, domainName));
+    const roleSelect = selectElement({ id: `role-${symbolInfo.name}`, options: ROLE_OPTIONS, value: symbolInfo.suggested_role, ariaLabel: `Rôle de ${symbolInfo.name}`,
+      onChange: (value) => { const choice = selectedSymbols.get(symbolInfo.name); if (choice) { choice.role = value; schedulePreview(); } } });
+    const componentSelect = selectElement({ id: `component-${symbolInfo.name}`, options: componentOptions(), value: "", ariaLabel: `Composant de ${symbolInfo.name}`,
+      onChange: (value) => { const choice = selectedSymbols.get(symbolInfo.name); if (choice) { choice.componentName = value; schedulePreview(); } } });
+    componentSelects.push(componentSelect);
+    const checkbox = h("input", { type: "checkbox", "aria-label": `Importer ${symbolInfo.name}`, onChange: (event) => {
+      if (event.target.checked) {
+        componentSelect.value = defaultComponentName;
+        selectedSymbols.set(symbolInfo.name, { role: roleSelect.value, componentName: componentSelect.value,
+          dimensionNames: dimensionInputs.map((input, position) => (input.tagName === "INPUT" ? input.value.trim() : symbolInfo.domain_names[position])) });
+      } else selectedSymbols.delete(symbolInfo.name);
+      schedulePreview();
+    } });
+    const row = h("tr", null,
+      h("td", null, checkbox),
+      h("td", { class: "wrap" }, h("code", null, symbolInfo.name), symbolInfo.description ? h("div", { class: "muted tab-note" }, symbolInfo.description) : null),
+      h("td", null, h("span", { class: "badge" }, symbolInfo.kind === "variable" ? "Variable" : "Paramètre"),
+        symbolInfo.exists_in_study_as ? [" ", h("span", { class: "badge warning" }, "existe déjà")] : null),
+      h("td", null, h("div", { class: "gdx-dim-inputs" }, dimensionInputs.length === 0 ? h("span", { class: "muted" }, "scalaire") : dimensionInputs)),
+      h("td", { class: "number" }, String(symbolInfo.record_count)),
+      h("td", null, roleSelect), h("td", null, componentSelect));
+    return { row, checkbox, componentSelect, checkboxChange: () => checkbox.dispatchEvent(new Event("change")) };
+  };
+
+  const buildSymbolsSection = () => {
+    const symbolRows = inspection.symbols.map(buildSymbolRow);
+    const defaultSelect = selectElement({ id: "gdx-default-component", options: componentOptions(), value: "", ariaLabel: "Composant de destination par défaut",
+      onChange: (value) => { defaultComponentName = value; } });
+    componentSelects.push(defaultSelect);
+    const applyButton = h("button", { type: "button", class: "button", onClick: () => {
+      symbolRows.forEach(({ checkbox, componentSelect }, position) => {
+        if (!checkbox.checked) return;
+        componentSelect.value = defaultSelect.value;
+        selectedSymbols.get(inspection.symbols[position].name).componentName = defaultSelect.value;
+      });
+      schedulePreview();
+    } }, "Appliquer aux symboles cochés");
+    const setAllChecked = (checked) => symbolRows.forEach(({ checkbox, checkboxChange }) => { if (checkbox.checked !== checked) { checkbox.checked = checked; checkboxChange(); } });
+    const unsupportedList = inspection.unsupported.length === 0 ? null
+      : h("details", null, h("summary", { class: "muted" }, `${inspection.unsupported.length} symbole(s) non importable(s)`),
+          h("ul", null, inspection.unsupported.map((symbol) => h("li", null, h("code", null, symbol.name), ` — ${symbol.reason}`))));
+    return h("section", { class: "gdx-section" },
+      h("h3", null, `Paramètres et variables (${inspection.symbols.length})`),
+      h("div", { class: "gdx-toolbar" },
+        h("button", { type: "button", class: "button", onClick: () => setAllChecked(true) }, "Tout cocher"),
+        h("button", { type: "button", class: "button", onClick: () => setAllChecked(false) }, "Tout décocher"),
+        field({ id: "gdx-default-component", label: "Composant de destination", control: defaultSelect }), applyButton),
+      inspection.symbols.length === 0 ? h("p", { class: "muted" }, "Aucun paramètre ni variable dans ce fichier.")
+        : h("div", { class: "table-wrap" }, h("table", { class: "data-table gdx-table" },
+          h("thead", null, h("tr", null, h("th", null, "Importer"), h("th", null, "Nom"), h("th", null, "Type"), h("th", null, "Ensembles"), h("th", { class: "number" }, "Valeurs"), h("th", null, "Rôle"), h("th", null, "Composant"))),
+          h("tbody", null, symbolRows.map(({ row }) => row)))),
+      h("p", { class: "muted tab-note" }, "Une variable importée comme « sortie » garde ses valeurs dans un calcul « Import GDX » consultable dans la page Calculs."),
+      unsupportedList);
+  };
+
+  // ------------------------------------------------------------ composants créés à la volée
+
+  const buildNewComponentSection = () => {
+    const labelInput = h("input", { id: "gdx-new-component", class: "input", placeholder: "Stockage", autocomplete: "off" });
+    const parentSelect = selectElement({ id: "gdx-new-component-parent", options: [{ value: "", label: "— premier niveau —" }, ...componentTreeOptions(allComponents())], value: "" });
+    const createdList = h("ul", { class: "badge-row", style: { listStyle: "none", padding: 0, margin: 0 } });
+    const message = h("div", { "aria-live": "polite" });
+    const addButton = h("button", { type: "button", class: "button", onClick: () => {
+      const label = labelInput.value.trim();
+      const name = slugifyToIdentifier(label);
+      message.replaceChildren();
+      if (!name) return message.append(errorBanner("Donnez un nom au composant."));
+      if (allComponents().some((component) => component.name === name)) return message.append(errorBanner(`Le composant « ${name} » existe déjà : choisissez-le dans les listes.`));
+      newComponents.push({ name, label, parent_component_name: parentSelect.value || null });
+      createdList.append(h("li", { class: "badge info" }, `${label} (à créer)`));
+      labelInput.value = "";
+      componentSelects.forEach(refreshComponentSelect);
+      parentSelect.replaceChildren(...[{ value: "", label: "— premier niveau —" }, ...componentTreeOptions(allComponents())].map((option) => h("option", { value: option.value }, option.label)));
+      schedulePreview();
+    } }, icon("plus", 16), " Ajouter ce composant");
+    return h("section", { class: "gdx-section" },
+      h("h3", null, "Créer un composant de destination"),
+      h("div", { class: "gdx-toolbar" },
+        field({ id: "gdx-new-component", label: "Nom du composant", control: labelInput }),
+        field({ id: "gdx-new-component-parent", label: "Composant parent (facultatif)", control: parentSelect }), addButton),
+      message, createdList);
+  };
+
+  // ------------------------------------------------------------ chargement du fichier
+
+  fileInput.addEventListener("change", async () => {
+    errorBox.clear();
+    content.replaceChildren();
+    previewArea.replaceChildren();
+    selectedSets.clear(); selectedSymbols.clear(); newComponents.length = 0; componentSelects.length = 0;
+    preview = null; inspection = null; importButton.disabled = true; importButton.hidden = false;
+    const file = fileInput.files?.[0];
+    if (!file) return;
+    try {
+      fileName = file.name;
+      gdxBase64 = await encodeFileToBase64(file);
+      inspection = await api.inspectGdx(gdxBase64);
+      const knownSets = h("datalist", { id: "gdx-set-names" }, state.study.sets.map((setDefinition) => h("option", { value: setDefinition.name })));
+      content.replaceChildren(knownSets, buildSetsSection(), buildSymbolsSection(), buildNewComponentSection(), previewArea);
+      renderPreview();
+    } catch (error) {
+      errorBox.show(error);
+    }
+  });
+
+  const { close } = openDialog({
+    title: "Importer un fichier GDX",
+    wide: "xl",
+    body: [
+      h("div", { class: "field" }, h("label", { for: "gdx-file" }, "Fichier GDX"), fileInput,
+        h("span", { class: "hint" }, "Le fichier est d'abord lu pour lister son contenu ; rien n'est modifié avant votre confirmation.")),
+      content,
+      errorBox.element,
+    ],
+    footer: [closeButton, importButton],
+    onClose: () => clearTimeout(previewTimer),
+  });
+  closeButton.addEventListener("click", close);
+  importButton.addEventListener("click", async () => {
+    await runWithBusyButton(importButton, errorBox, async () => {
+      const result = await api.importGdx(gdxBase64, buildSelection(), fileName);
+      await reloadStudyAndRefreshViews();
+      const count = (list) => list.length;
+      content.replaceChildren(
+        infoBanner([h("b", null, "Import terminé. "), `${count(result.created)} créé(s), ${count(result.updated)} mis à jour, ${count(result.unchanged)} inchangé(s).`]),
+        h("div", { class: "page-actions" },
+          h("a", { class: "button primary", href: "/", onClick: () => close() }, "Voir les composants"),
+          result.run_id ? h("a", { class: "button", href: `/runs/${result.run_id}`, onClick: () => close() }, "Voir les valeurs de sortie importées") : null));
+      importButton.hidden = true;
+      fileInput.disabled = true;
+    });
+  });
+}

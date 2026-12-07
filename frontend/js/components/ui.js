@@ -10,11 +10,13 @@ let dialogCounter = 0;
  * `body` et `footer` sont des listes de nœuds. Renvoie { dialog, close }.
  */
 export function openDialog({ title, body, footer, wide = false, onClose }) {
+  // `wide: true` = 920 px ; `wide: "xl"` = 1200 px (tableaux à nombreuses colonnes).
+  const dialogWidth = wide === "xl" ? 1200 : 920;
   const titleId = `dialog-title-${++dialogCounter}`;
   const closeButton = h("button", { type: "button", class: "icon-button", "aria-label": "Fermer" }, icon("x"));
   const dialog = h(
     "dialog",
-    { class: "dialog", "aria-labelledby": titleId, style: wide ? { width: "min(920px, calc(100vw - 32px))" } : undefined },
+    { class: "dialog", "aria-labelledby": titleId, style: wide ? { width: `min(${dialogWidth}px, calc(100vw - 32px))` } : undefined },
     h("div", { class: "dialog-header" }, h("h2", { id: titleId }, title), closeButton),
     h("div", { class: "dialog-body" }, body),
     footer && footer.length > 0 ? h("div", { class: "dialog-footer" }, footer) : null,

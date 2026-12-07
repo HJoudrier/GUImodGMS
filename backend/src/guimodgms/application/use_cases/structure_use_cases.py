@@ -100,19 +100,27 @@ class StructureUseCases:
         validate_color(component.color)
         if self._structure_repository.get_component(component.name) is not None:
             raise ConflictError(f"Le composant « {component.name} » existe déjà.")
+        self._ensure_parent_component_is_valid(component)
         self._structure_repository.save_component(component)
         return component
 
     def update_component(self, component: ComponentDefinition) -> ComponentDefinition:
-        """Modifie le libellé, la description ou la couleur d'un composant."""
+        """Modifie le libellé, la description, la couleur ou le composant parent d'un composant."""
         validate_color(component.color)
         self._get_component_or_raise(component.name)
+        self._ensure_parent_component_is_valid(component)
         self._structure_repository.save_component(component)
         return component
 
     def delete_component(self, component_name: str) -> None:
-        """Supprime un composant ; ses paramètres et sorties sont conservés mais deviennent « non rattachés »."""
-        self._get_component_or_raise(component_name)
+        """Supprime un composant ; ses paramètres et sorties deviennent « non rattachés » et ses sous-composants
+        remontent d'un niveau (ils prennent pour parent le parent du composant supprimé)."""
+        deleted_component = self._get_component_or_raise(component_name)
+        for child_component in self._structure_repository.list_components():
+            if child_component.parent_component_name == component_name:
+                self._structure_repository.save_component(
+                    replace(child_component, parent_component_name=deleted_component.parent_component_name)
+                )
         for parameter in self._structure_repository.list_parameters():
             if parameter.component_name == component_name:
                 self._structure_repository.save_parameter(replace(parameter, component_name=None))
@@ -198,6 +206,24 @@ class StructureUseCases:
         if found_component is None:
             raise EntityNotFoundError(f"Composant « {component_name} » introuvable.")
         return found_component
+
+    def _ensure_parent_component_is_valid(self, component: ComponentDefinition) -> None:
+        """Le parent d'un sous-composant doit exister, et la hiérarchie ne doit pas former de boucle."""
+        parent_name = component.parent_component_name
+        if parent_name is None:
+            return
+        if parent_name == component.name:
+            raise ValidationFailure("Un composant ne peut pas être son propre parent.")
+        components_by_name = {c.name: c for c in self._structure_repository.list_components()}
+        if parent_name not in components_by_name:
+            raise ValidationFailure(f"Composant parent « {parent_name} » introuvable.")
+        ancestor_name: str | None = parent_name
+        while ancestor_name is not None:
+            if ancestor_name == component.name:
+                raise ValidationFailure(
+                    f"« {parent_name} » est un sous-composant de « {component.name} » : cela ferait une boucle."
+                )
+            ancestor_name = components_by_name[ancestor_name].parent_component_name
 
     def _ensure_component_exists_if_given(self, component_name: str | None) -> None:
         """Vérifie qu'un rattachement éventuel à un composant pointe vers un composant existant."""

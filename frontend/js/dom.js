@@ -15,7 +15,7 @@ export function h(tag, props, ...children) {
     else if (name === "style" && typeof value === "object") Object.assign(element.style, value);
     else if (name.startsWith("on") && typeof value === "function") element.addEventListener(name.slice(2).toLowerCase(), value);
     else if (name === "for") element.setAttribute("for", value);
-    else if (name.startsWith("aria-") || name === "role" || name === "inputmode" || name === "tabindex") element.setAttribute(name, value === true ? "true" : String(value));
+    else if (name.startsWith("aria-") || name === "role" || name === "inputmode" || name === "tabindex" || name === "list") element.setAttribute(name, value === true ? "true" : String(value));
     else if (name in element) element[name] = value;
     else element.setAttribute(name, value === true ? "" : String(value));
   }

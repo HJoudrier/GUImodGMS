@@ -87,17 +87,44 @@ Exemple de fichier :
 
 API : `GET /api/components/{nom}/export?include_values=true`, `POST /api/components/import/preview` et `POST /api/components/import` (`xml_text`, `conflict_policy` = `keep_existing` | `overwrite`).
 
+## Sous-composants (facultatifs)
+
+Un composant peut avoir un **composant parent** : c'est facultatif, un composant sans parent reste de premier niveau.
+- Créer : page d'un composant → « Ajouter un sous-composant », ou le champ « Composant parent » du dialogue de composant.
+- La vue d'ensemble n'affiche que les composants de premier niveau (avec le nombre de sous-composants) ; la barre latérale montre l'arbre.
+- Supprimer un composant fait remonter ses sous-composants d'un niveau ; les boucles sont refusées.
+- L'export XML d'un composant emporte ses sous-composants (avec leurs paramètres et sorties).
+
+## Fichiers GDX (lire ou produire)
+
+Les deux opérations sont indépendantes, depuis la vue d'ensemble. Il faut la bibliothèque GAMS Transfer :
+
+```
+py -m pip install -e ".[gdx]"
+```
+
+Elle ne demande pas de licence GAMS, seulement un dossier système GAMS (celui de l'exécutable des réglages de calcul, ou de `gams` dans le PATH). Sans GAMS installé : `py -m pip install gamspy_base`.
+
+- **Exporter en GDX** : tous les ensembles (sous-ensembles compris, déclarés avec leur parent) et tous les paramètres avec leurs valeurs saisies. On peut ajouter les sorties d'un calcul : elles sont écrites comme variables (valeur « level »).
+- **Importer un GDX** : le fichier est d'abord lu pour **lister** ses ensembles, paramètres et variables ; vous cochez ce qui vous intéresse, choisissez pour chaque symbole son **rôle** (paramètre d'entrée ou sortie) et son **composant** d'accueil (existant, ou créé dans le dialogue, sous-composant possible). Un aperçu valide la sélection avant toute écriture.
+  - Les ensembles dont dépendent les symboles choisis (et leurs parents) sont ajoutés automatiquement.
+  - Un paramètre dont un domaine n'est pas typé (`*`) demande l'ensemble à utiliser : un ensemble existant, ou un nouveau nom (créé à partir des éléments du fichier).
+  - Une variable importée comme « sortie » garde ses valeurs dans un calcul « Import GDX » (page Calculs).
+  - Même politique de conflit que pour le XML : « conserver l'existant » (défaut) ou « remplacer ».
+  - Non importés (listés avec la raison) : équations, ensembles multidimensionnels, alias. Les valeurs spéciales (`inf`, `NaN`) sont refusées ; les éléments d'ensemble contenant `.` `,` `/` ou des guillemets aussi.
+- API : `GET /api/gdx/export?run_id=`, `POST /api/gdx/inspect`, `POST /api/gdx/import/preview`, `POST /api/gdx/import` (fichier en base64 dans `gdx_base64`).
+
 ## Architecture hexagonale (backend)
 
 ```
 backend/src/guimodgms/
   domain/          entités et règles de validation (aucune dépendance externe)
   application/
-    ports/         interfaces : dépôts, exécuteur de calcul, rendu du fichier d'entrée, sérialisation d'un composant
-    use_cases/     structure de l'étude, valeurs des paramètres, calculs, export/import de composants
+    ports/         interfaces : dépôts, exécuteur de calcul, rendu du fichier d'entrée, sérialisation d'un composant, fichiers GDX
+    use_cases/     structure de l'étude, valeurs des paramètres, calculs, export/import de composants (XML) et de GDX
   adapters/
     inbound/http/  API REST FastAPI (+ service de l'interface compilée)
-    outbound/      persistence (SQLite), gams (CLI + fichier .inc), demo (simulation), xml (fichier de composant)
+    outbound/      persistence (SQLite), gams (CLI + fichier .inc), demo (simulation), xml (fichier de composant), gdx (GAMS Transfer)
   bootstrap.py     racine de composition : seul endroit qui relie ports et adaptateurs
 ```
 
