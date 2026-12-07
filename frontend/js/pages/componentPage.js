@@ -5,6 +5,7 @@ import { Scope, h } from "../dom.js";
 import { icon } from "../icons.js";
 import { createOutputCard, createParameterCard } from "../components/cards.js";
 import { openComponentDialog } from "../components/componentDialog.js";
+import { openExportDialog } from "../components/componentExchangeDialogs.js";
 import { openDefinitionDialog } from "../components/definitionDialog.js";
 import { pageHeader } from "../components/layout.js";
 import { runSelect } from "../components/runWidgets.js";
@@ -62,6 +63,7 @@ export async function mountComponentPage(outlet, { params, query }) {
       : outputs.map((output) => createOutputCard(output, selectedRunId, true, scope)));
 
   const actions = isUnassigned ? null : [
+    h("button", { type: "button", class: "button", onClick: () => openExportDialog(component) }, icon("download", 16), " Exporter (XML)"),
     h("button", { type: "button", class: "button", onClick: () => openComponentDialog({ existing: component }) }, icon("pencil", 16), " Modifier"),
     h("button", { type: "button", class: "button danger", onClick: () => confirmDialog({
       title: "Supprimer le composant", confirmLabel: "Supprimer",

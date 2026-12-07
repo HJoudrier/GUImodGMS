@@ -48,17 +48,56 @@ Les sorties sont relues avec `gdxdump ... format=csv` (colonne `Val` pour un par
 > **Non testé avec un vrai GAMS** : aucune licence n'était disponible pendant le développement. L'adaptateur `GamsCommandLineRunner` est testé avec un lanceur de processus simulé ; le premier essai réel peut demander des ajustements (voir le journal d'exécution dans l'interface).
 > Le mode « Démonstration » est une règle de dispatch gloutonne, **pas** une optimisation.
 
+## Enregistrer et charger des composants (XML)
+
+Un composant (ses paramètres, ses sorties et les ensembles dont ils dépendent) peut être enregistré dans un fichier XML, puis chargé dans la même étude ou dans une autre.
+
+- **Exporter** : page du composant → « Exporter (XML) ». On choisit d'inclure ou non les valeurs saisies. Les ensembles parents des sous-ensembles sont emportés automatiquement.
+- **Importer** : vue d'ensemble → « Importer un composant (XML) ». Un **aperçu** indique pour chaque élément s'il est *nouveau*, *identique*, *différent* ou en *conflit* ; rien n'est écrit avant votre confirmation.
+  - Éléments déjà présents mais différents : **conserver l'existant** (défaut) ou **remplacer par le fichier**.
+  - Un nom déjà pris par un autre type de symbole (par exemple une sortie du fichier qui porte le nom d'un ensemble de l'étude) bloque l'import.
+  - Remplacer un paramètre ou une sortie qui a d'autres dimensions est refusé (supprimez-le d'abord) ; retirer des éléments d'un ensemble supprime les valeurs qui les utilisaient.
+  - Tout est vérifié avant la première écriture : un fichier refusé ne laisse pas d'import à moitié fait.
+- Le fichier est refusé s'il contient un `DOCTYPE` ou une `ENTITY` (protection contre les fichiers piégés).
+
+Exemple de fichier :
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<guimodgms-component version="1" includes-values="true">
+  <component name="battery" label="Stockage" color="#22C55E"><description>Batteries</description></component>
+  <sets>
+    <set name="bess_units" label="Batteries" time-axis="false">
+      <elements><element>BESS_1</element><element>BESS_2</element></elements>
+    </set>
+  </sets>
+  <parameters>
+    <parameter name="bess_power_max" label="Puissance max" unit="kW" default="">
+      <dimensions><dimension set="bess_units"/></dimensions>
+      <values><value index="BESS_1">40</value></values>
+    </parameter>
+  </parameters>
+  <outputs>
+    <output name="bess_soc" label="Énergie stockée" unit="kWh">
+      <dimensions><dimension set="bess_units"/></dimensions>
+    </output>
+  </outputs>
+</guimodgms-component>
+```
+
+API : `GET /api/components/{nom}/export?include_values=true`, `POST /api/components/import/preview` et `POST /api/components/import` (`xml_text`, `conflict_policy` = `keep_existing` | `overwrite`).
+
 ## Architecture hexagonale (backend)
 
 ```
 backend/src/guimodgms/
   domain/          entités et règles de validation (aucune dépendance externe)
   application/
-    ports/         interfaces : dépôts, exécuteur de calcul, rendu du fichier d'entrée
-    use_cases/     structure de l'étude, valeurs des paramètres, calculs
+    ports/         interfaces : dépôts, exécuteur de calcul, rendu du fichier d'entrée, sérialisation d'un composant
+    use_cases/     structure de l'étude, valeurs des paramètres, calculs, export/import de composants
   adapters/
     inbound/http/  API REST FastAPI (+ service de l'interface compilée)
-    outbound/      persistence (SQLite), gams (CLI + fichier .inc), demo (simulation)
+    outbound/      persistence (SQLite), gams (CLI + fichier .inc), demo (simulation), xml (fichier de composant)
   bootstrap.py     racine de composition : seul endroit qui relie ports et adaptateurs
 ```
 

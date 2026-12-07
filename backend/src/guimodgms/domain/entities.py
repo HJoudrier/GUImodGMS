@@ -128,3 +128,19 @@ class StudySnapshot:
     parameters: list[ParameterDefinition] = field(default_factory=list)
     outputs: list[OutputDefinition] = field(default_factory=list)
     parameter_values: dict[str, IndexedValues] = field(default_factory=dict)
+
+
+@dataclass
+class ComponentPackage:
+    """Contenu échangeable d'un composant : de quoi le recréer dans une autre étude (export/import).
+
+    Contient le composant, ses paramètres et sorties, et les ensembles dont ils dépendent (parents compris).
+    Les valeurs saisies sont facultatives (`includes_values`).
+    """
+
+    component: ComponentDefinition
+    sets: list[SetDefinition] = field(default_factory=list)
+    parameters: list[ParameterDefinition] = field(default_factory=list)
+    outputs: list[OutputDefinition] = field(default_factory=list)
+    parameter_values: dict[str, IndexedValues] = field(default_factory=dict)
+    includes_values: bool = False

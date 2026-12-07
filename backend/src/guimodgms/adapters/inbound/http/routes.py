@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+from urllib.parse import quote
+
+from fastapi import APIRouter, Response
 
 from guimodgms.adapters.inbound.http.schemas import (
+    ComponentFileSchema,
+    ComponentImportSchema,
     ComponentSchema,
     CsvImportSchema,
+    ImportPreviewSchema,
+    ImportResultSchema,
     ModelInputPreviewSchema,
     OutputSchema,
     ParameterSchema,
@@ -18,6 +24,7 @@ from guimodgms.adapters.inbound.http.schemas import (
     ValuesPayloadSchema,
     ValuesResponseSchema,
 )
+from guimodgms.application.use_cases.component_exchange_use_cases import ComponentExchangeUseCases
 from guimodgms.application.use_cases.parameter_value_use_cases import ParameterValueUseCases
 from guimodgms.application.use_cases.run_use_cases import RunUseCases
 from guimodgms.application.use_cases.structure_use_cases import StructureUseCases
@@ -25,7 +32,10 @@ from guimodgms.domain.errors import ValidationFailure
 
 
 def build_api_router(
-    structure: StructureUseCases, parameter_values: ParameterValueUseCases, runs: RunUseCases
+    structure: StructureUseCases,
+    parameter_values: ParameterValueUseCases,
+    runs: RunUseCases,
+    component_exchange: ComponentExchangeUseCases,
 ) -> APIRouter:
     """Construit le routeur de l'API en lui injectant les cas d'usage (aucun état global)."""
     router = APIRouter(prefix="/api")
@@ -77,6 +87,29 @@ def build_api_router(
     def delete_component(component_name: str):
         """Supprime un composant (ses paramètres deviennent non rattachés)."""
         structure.delete_component(component_name)
+
+    # ------------------------------------------------------------------ échange de composants (XML)
+
+    @router.get("/components/{component_name}/export")
+    def export_component(component_name: str, include_values: bool = False):
+        """Télécharge un composant (ensembles, paramètres, sorties, valeurs en option) sous forme de fichier XML."""
+        xml_text = component_exchange.export_component(component_name, include_values)
+        return Response(
+            content=xml_text, media_type="application/xml; charset=utf-8",
+            headers={"Content-Disposition": f"attachment; filename=\"{component_name}.xml\"; filename*=UTF-8''{quote(component_name)}.xml"},
+        )
+
+    @router.post("/components/import/preview", response_model=ImportPreviewSchema)
+    def preview_component_import(payload: ComponentFileSchema):
+        """Analyse un fichier XML de composant sans rien modifier."""
+        return ImportPreviewSchema.from_domain(component_exchange.preview_import(payload.xml_text))
+
+    @router.post("/components/import", response_model=ImportResultSchema)
+    def import_component(payload: ComponentImportSchema):
+        """Importe un fichier XML de composant selon la politique choisie pour les éléments déjà présents."""
+        return ImportResultSchema.from_domain(
+            component_exchange.import_component(payload.xml_text, payload.conflict_policy)
+        )
 
     # ------------------------------------------------------------------ paramètres
 

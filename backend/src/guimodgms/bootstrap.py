@@ -10,6 +10,8 @@ from guimodgms.adapters.outbound.demo.demo_dispatch_runner import DemoDispatchRu
 from guimodgms.adapters.outbound.gams.gams_command_line_runner import GamsCommandLineRunner
 from guimodgms.adapters.outbound.gams.gams_input_renderer import GamsIncludeFileRenderer
 from guimodgms.adapters.outbound.persistence.sqlite_repository import SqliteRepository
+from guimodgms.adapters.outbound.xml.xml_component_package_serializer import XmlComponentPackageSerializer
+from guimodgms.application.use_cases.component_exchange_use_cases import ComponentExchangeUseCases
 from guimodgms.application.use_cases.parameter_value_use_cases import ParameterValueUseCases
 from guimodgms.application.use_cases.run_use_cases import RunUseCases
 from guimodgms.application.use_cases.structure_use_cases import StructureUseCases
@@ -22,6 +24,7 @@ class ApplicationContainer:
     structure_use_cases: StructureUseCases
     parameter_value_use_cases: ParameterValueUseCases
     run_use_cases: RunUseCases
+    component_exchange_use_cases: ComponentExchangeUseCases
 
 
 def build_application_container(data_directory: Path, background_executor: Executor | None = None) -> ApplicationContainer:
@@ -32,9 +35,18 @@ def build_application_container(data_directory: Path, background_executor: Execu
     """
     repository = SqliteRepository(data_directory / "study.sqlite3")
     input_renderer = GamsIncludeFileRenderer()
+    structure_use_cases = StructureUseCases(repository, repository)
+    parameter_value_use_cases = ParameterValueUseCases(repository, repository)
     return ApplicationContainer(
-        structure_use_cases=StructureUseCases(repository, repository),
-        parameter_value_use_cases=ParameterValueUseCases(repository, repository),
+        structure_use_cases=structure_use_cases,
+        parameter_value_use_cases=parameter_value_use_cases,
+        component_exchange_use_cases=ComponentExchangeUseCases(
+            structure_repository=repository,
+            value_repository=repository,
+            structure_use_cases=structure_use_cases,
+            parameter_value_use_cases=parameter_value_use_cases,
+            serializer=XmlComponentPackageSerializer(),
+        ),
         run_use_cases=RunUseCases(
             structure_repository=repository,
             value_repository=repository,

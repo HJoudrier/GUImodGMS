@@ -4,6 +4,7 @@ import { api } from "../api.js";
 import { Scope, h } from "../dom.js";
 import { icon } from "../icons.js";
 import { openComponentDialog } from "../components/componentDialog.js";
+import { openImportDialog } from "../components/componentExchangeDialogs.js";
 import { pageHeader } from "../components/layout.js";
 import { formatDateTime, runStatusBadge } from "../components/runWidgets.js";
 import { emptyState } from "../components/ui.js";
@@ -17,6 +18,7 @@ export async function mountOverviewPage(outlet) {
   const latestRun = runs[0];
 
   const newComponentButton = h("button", { type: "button", class: "button primary", onClick: () => openComponentDialog() }, icon("plus", 16), " Nouveau composant");
+  const createImportButton = () => h("button", { type: "button", class: "button", onClick: () => openImportDialog() }, icon("upload", 16), " Importer un composant (XML)");
   const unassignedParameterCount = study.parameters.filter((p) => p.component_name === null).length;
   const unassignedOutputCount = study.outputs.filter((o) => o.component_name === null).length;
   const stat = (value, label) => h("div", { class: "stat" }, h("span", { class: "stat-value" }, String(value)), h("span", { class: "stat-label" }, label));
@@ -38,7 +40,7 @@ export async function mountOverviewPage(outlet) {
   ];
 
   outlet.append(h("div", { class: "page" },
-    pageHeader({ title: "Vue d'ensemble", subtitle: "Regroupez les paramètres qui agissent sur un même périmètre dans un composant.", actions: newComponentButton }),
+    pageHeader({ title: "Vue d'ensemble", subtitle: "Regroupez les paramètres qui agissent sur un même périmètre dans un composant.", actions: [createImportButton(), newComponentButton] }),
     h("section", { "aria-label": "Chiffres clés", class: "stat-row" },
       stat(study.sets.length, "ensembles"), stat(study.parameters.length, "paramètres d'entrée"), stat(study.outputs.length, "sorties déclarées"),
       h("div", { class: "stat" }, h("span", { class: "stat-value", style: { fontSize: "1rem", paddingTop: "8px" } }, latestRun ? runStatusBadge(latestRun.status) : "—"),
@@ -46,7 +48,7 @@ export async function mountOverviewPage(outlet) {
     h("section", { "aria-labelledby": "components-title", class: "stack-lg" },
       h("h2", { id: "components-title" }, "Composants"),
       study.components.length === 0 && unassignedParameterCount === 0
-        ? emptyState({ title: "Aucun composant pour l'instant", description: "Commencez par créer vos ensembles (temps, unités…), puis un composant, puis ses paramètres.", action: h("button", { type: "button", class: "button primary", onClick: () => openComponentDialog() }, icon("plus", 16), " Créer un composant") })
+        ? emptyState({ title: "Aucun composant pour l'instant", description: "Commencez par créer vos ensembles (temps, unités…), puis un composant, puis ses paramètres.", action: h("div", { class: "page-actions", style: { justifyContent: "center" } }, h("button", { type: "button", class: "button primary", onClick: () => openComponentDialog() }, icon("plus", 16), " Créer un composant"), createImportButton()) })
         : h("div", { class: "component-grid" }, cards)),
   ));
   return () => scope.disposeAll();

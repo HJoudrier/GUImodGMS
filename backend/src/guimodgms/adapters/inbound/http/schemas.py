@@ -6,6 +6,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from guimodgms.application.use_cases.component_exchange_use_cases import ImportPolicy, ImportPreview, ImportResult
 from guimodgms.application.use_cases.structure_use_cases import StudyOverview
 from guimodgms.domain.entities import (
     ComponentDefinition,
@@ -230,3 +231,78 @@ class RunSchema(BaseModel):
 
 class ModelInputPreviewSchema(BaseModel):
     text: str
+
+
+# ---------------------------------------------------------------------- échange de composants (XML)
+
+
+class ComponentFileSchema(StrictModel):
+    """Contenu texte d'un fichier XML de composant, tel que lu par le navigateur."""
+
+    xml_text: str = Field(max_length=50_000_000)
+
+
+class ComponentImportSchema(StrictModel):
+    """Demande d'import : le fichier et la politique à appliquer aux éléments déjà présents mais différents."""
+
+    xml_text: str = Field(max_length=50_000_000)
+    conflict_policy: ImportPolicy = ImportPolicy.KEEP_EXISTING
+
+
+class ImportPreviewItemSchema(BaseModel):
+    """Une ligne de l'aperçu d'import."""
+
+    kind: str
+    name: str
+    label: str
+    status: str
+    detail: str
+
+
+class ImportPreviewSchema(BaseModel):
+    """Aperçu d'un import : rien n'est écrit tant que l'utilisateur n'a pas confirmé."""
+
+    component_name: str
+    component_label: str
+    includes_values: bool
+    items: list[ImportPreviewItemSchema]
+    has_differences: bool
+    blocking_errors: list[str]
+    overwrite_blockers: list[str]
+
+    @classmethod
+    def from_domain(cls, preview: ImportPreview) -> "ImportPreviewSchema":
+        """Construit la réponse depuis l'aperçu du cas d'usage."""
+        return cls(
+            component_name=preview.component_name, component_label=preview.component_label,
+            includes_values=preview.includes_values,
+            items=[ImportPreviewItemSchema(kind=i.kind, name=i.name, label=i.label, status=i.status.value, detail=i.detail)
+                   for i in preview.items],
+            has_differences=preview.has_differences, blocking_errors=preview.blocking_errors,
+            overwrite_blockers=preview.overwrite_blockers,
+        )
+
+
+class ItemReferenceSchema(BaseModel):
+    """Référence à un élément traité par l'import."""
+
+    kind: str
+    name: str
+
+
+class ImportResultSchema(BaseModel):
+    """Bilan d'un import appliqué."""
+
+    component_name: str
+    created: list[ItemReferenceSchema]
+    updated: list[ItemReferenceSchema]
+    unchanged: list[ItemReferenceSchema]
+
+    @classmethod
+    def from_domain(cls, result: ImportResult) -> "ImportResultSchema":
+        """Construit la réponse depuis le bilan du cas d'usage."""
+        def convert(references):
+            """Convertit une liste de références du domaine."""
+            return [ItemReferenceSchema(kind=r.kind, name=r.name) for r in references]
+        return cls(component_name=result.component_name, created=convert(result.created),
+                   updated=convert(result.updated), unchanged=convert(result.unchanged))

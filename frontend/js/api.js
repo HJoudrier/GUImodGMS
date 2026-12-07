@@ -40,6 +40,11 @@ export const api = {
   updateComponent: (component) => sendRequest("PUT", `/components/${component.name}`, component),
   deleteComponent: (name) => sendRequest("DELETE", `/components/${name}`),
 
+  /** Adresse de téléchargement du fichier XML d'un composant (le serveur répond avec Content-Disposition: attachment). */
+  componentExportUrl: (name, includeValues) => `/api/components/${encodeURIComponent(name)}/export?include_values=${includeValues}`,
+  previewComponentImport: (xmlText) => sendRequest("POST", "/components/import/preview", { xml_text: xmlText }),
+  importComponent: (xmlText, conflictPolicy) => sendRequest("POST", "/components/import", { xml_text: xmlText, conflict_policy: conflictPolicy }),
+
   createParameter: (parameter) => sendRequest("POST", "/parameters", parameter),
   updateParameter: (parameter) => sendRequest("PUT", `/parameters/${parameter.name}`, parameter),
   deleteParameter: (name) => sendRequest("DELETE", `/parameters/${name}`),

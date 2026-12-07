@@ -46,7 +46,12 @@ def create_http_app(container: ApplicationContainer, frontend_directory: Path | 
         return JSONResponse(status_code=409, content={"detail": str(error)})
 
     app.include_router(
-        build_api_router(container.structure_use_cases, container.parameter_value_use_cases, container.run_use_cases)
+        build_api_router(
+            container.structure_use_cases,
+            container.parameter_value_use_cases,
+            container.run_use_cases,
+            container.component_exchange_use_cases,
+        )
     )
 
     if frontend_directory is not None and (frontend_directory / "index.html").is_file():
