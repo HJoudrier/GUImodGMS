@@ -97,6 +97,19 @@ Un composant peut avoir un **composant parent** : c'est facultatif, un composant
 - Supprimer un composant fait remonter ses sous-composants d'un niveau ; les boucles sont refusées.
 - L'export XML d'un composant emporte ses sous-composants (avec leurs paramètres et sorties).
 
+## Courbes personnalisées (onglet « Courbes » d'un composant)
+
+Chaque composant a un onglet **Courbes** : on y trace librement des paramètres et des sorties, sans rien coder.
+
+- **Courbe 2D** : une ou plusieurs grandeurs (paramètres ou sorties du calcul choisi) en fonction d'**un axe**, qui est soit un ensemble (le temps, les unités…), soit **les valeurs d'une autre grandeur** (ex. consommation en fonction du prix). Chaque grandeur peut avoir son propre type de tracé (courbes mixtes) et son axe d'ordonnées (gauche ou droite pour deux échelles).
+- **Surface** : une grandeur en fonction de **deux axes** (deux ensembles, deux autres grandeurs, ou un mélange).
+- **Types de tracé** : courbe, courbe lissée, escalier (valeur tenue après / avant / centré), aire, aire empilée, histogramme, histogramme empilé, nuage de points ; pour les surfaces : surface 3D, carte de chaleur, barres 3D, nuage 3D. Le type se change à tout moment depuis la carte de la courbe.
+- **Dimensions** : pour chaque dimension d'une grandeur qui n'est pas sur un axe, on choisit : *une courbe par élément*, *somme*, *moyenne* ou *un élément fixe*. Les dimensions que les axes consomment sont parcourues automatiquement (une grandeur sur l'axe d'une autre est jointe par les ensembles communs).
+- Un aperçu en direct accompagne l'édition ; chaque courbe a un tableau de lecture. Une courbe peut mélanger des grandeurs de n'importe quel composant ; les valeurs de sortie viennent du calcul sélectionné en haut de l'onglet.
+- Les courbes sont enregistrées dans l'étude (SQLite). Supprimer un paramètre, une sortie ou un ensemble encore tracé est refusé (message listant les courbes) ; supprimer un composant détache ses courbes. Elles ne sont pas incluses dans l'export XML d'un composant.
+- Les graphiques 3D utilisent WebGL (`vendor/echarts-gl.min.js`, chargé à la demande) ; sans WebGL, la surface est affichée en carte de chaleur.
+- API : `POST /api/curves`, `PUT /api/curves/{id}`, `DELETE /api/curves/{id}` ; la liste est dans `GET /api/study` (`curves`).
+
 ## Fichiers GDX (lire ou produire)
 
 Les deux opérations sont indépendantes, depuis la vue d'ensemble. Il faut la bibliothèque GAMS Transfer :
@@ -142,9 +155,11 @@ frontend/
     app.js            point d'entrée          router.js   routeur minimal
     api.js            client HTTP             state.js    structure de l'étude en mémoire
     chartModel.js     valeurs indexées → courbe / barres / tableau (logique pure, testée)
+    curveModel.js     courbes personnalisées : traitement des dimensions et évaluation (logique pure, testée)
     components/       dialogues, graphiques, grille éditable, cartes
     pages/            vue d'ensemble, ensembles, composant, calculs, résultats
   vendor/echarts.min.js   graphiques (Apache-2.0), embarqué : fonctionne hors ligne
+  vendor/echarts-gl.min.js   rendu 3D des surfaces (Apache-2.0), chargé à la demande
   fonts/              Fira Sans / Fira Code (SIL OFL)
 ```
 

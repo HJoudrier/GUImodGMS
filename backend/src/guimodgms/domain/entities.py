@@ -142,6 +142,68 @@ class StudySnapshot:
     parameter_values: dict[str, IndexedValues] = field(default_factory=dict)
 
 
+# ---------------------------------------------------------------------- courbes personnalisées
+
+CURVE_MODE_XY = "xy"  # grandeurs tracées en fonction d'un axe (courbe 2D)
+CURVE_MODE_SURFACE = "surface"  # une grandeur tracée en fonction de deux axes
+CURVE_XY_TYPES = (
+    "line", "smooth", "step", "step_middle", "step_start", "area", "stacked_area", "bar", "stacked_bar", "scatter",
+)
+CURVE_SURFACE_TYPES = ("heatmap", "surface3d", "bar3d", "scatter3d")
+# Ce que devient chaque dimension d'une grandeur tracée :
+#   point = parcourue par la courbe (un point par élément) ; all = une courbe par élément ;
+#   sum / mean = agrégée ; element = fixée à un élément.
+DIMENSION_MODES = ("point", "all", "sum", "mean", "element")
+
+
+@dataclass(frozen=True)
+class DimensionChoice:
+    """Traitement d'une dimension d'une grandeur : parcourue, déployée en courbes, agrégée ou fixée (voir `DIMENSION_MODES`)."""
+
+    mode: str
+    element: str | None = None
+
+
+@dataclass(frozen=True)
+class CurveAxisDefinition:
+    """Axe d'une courbe : une dimension (`source_kind` = « set ») ou les valeurs d'une grandeur (« parameter » / « output »).
+
+    Pour une grandeur, `dimension_choices` dit quoi faire de chacune de ses dimensions (alignées sur ses ensembles).
+    """
+
+    source_kind: str  # "set" | "parameter" | "output"
+    source_name: str
+    dimension_choices: tuple[DimensionChoice, ...] = ()
+    label: str = ""  # titre de l'axe (vide = déduit)
+
+
+@dataclass(frozen=True)
+class CurveSeriesDefinition:
+    """Une grandeur (paramètre ou sortie) tracée, avec le traitement de chacune de ses dimensions."""
+
+    quantity_kind: str  # "parameter" | "output"
+    quantity_name: str
+    dimension_choices: tuple[DimensionChoice, ...] = ()
+    label: str = ""
+    chart_type: str | None = None  # None = type de la courbe
+    value_axis: str = "left"  # "left" | "right" (axe des ordonnées, courbes 2D)
+
+
+@dataclass(frozen=True)
+class CurveDefinition:
+    """Une courbe personnalisée d'un composant : grandeurs en fonction d'un axe (2D) ou de deux axes (surface)."""
+
+    curve_id: str
+    label: str
+    mode: str
+    chart_type: str
+    x_axis: CurveAxisDefinition
+    series: tuple[CurveSeriesDefinition, ...]
+    y_axis: CurveAxisDefinition | None = None  # surfaces seulement
+    component_name: str | None = None
+    description: str = ""
+
+
 @dataclass
 class ComponentPackage:
     """Contenu échangeable d'un composant : de quoi le recréer dans une autre étude (export/import).

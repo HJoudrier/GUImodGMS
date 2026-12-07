@@ -229,6 +229,7 @@ py -m guimodgms.main</code></pre>
               <li><strong>Paramètres</strong> (page du composant → « Ajouter un paramètre ») : choisissez le nom, l'unité et les ensembles de définition. Les dimensions ne peuvent plus être modifiées ensuite.</li>
               <li><strong>Valeurs</strong> : saisie directe, ou « Importer » un CSV (ou collez depuis un tableur), ou « Transformer » (multiplier par un facteur, mettre une valeur constante). Les séries temporelles sont tracées et on peut zoomer, empiler ou afficher le tableau.</li>
               <li><strong>Sorties</strong> (onglet « Sorties » du composant → « Déclarer une sortie ») avec leurs dimensions.</li>
+              <li><strong>Courbes</strong> (onglet « Courbes » du composant → « Nouvelle courbe » ou « Nouvelle surface ») : tracez une ou plusieurs grandeurs en fonction d'un ensemble ou d'une autre grandeur (courbe 2D), ou en fonction de deux axes (surface 2D/3D). Choisissez le type de tracé (courbe, escalier, aire, histogramme, nuage, surface 3D, carte de chaleur…), et pour chaque dimension non tracée : une courbe par élément, somme, moyenne ou élément fixe. Le type se change ensuite depuis la carte de la courbe.</li>
               <li><strong>Calcul</strong> (menu « Calculs ») : choisissez le mode (Démonstration ou GAMS), nommez et lancez ; les sorties se consultent dans l'onglet « Sorties » des composants, calcul par calcul.</li>
             </ol>
             <h3>Formats CSV acceptés pour les valeurs</h3>
@@ -273,6 +274,7 @@ execute_unload "%interface_results%", sortie_1, sortie_2;</code></pre>
                 <tr><td><code>GET/PUT /api/run-settings</code>, <code>GET /api/model-input-preview</code></td><td>Réglages de calcul, aperçu du fichier d'entrée GAMS</td></tr>
                 <tr><td><code>POST /api/runs</code>, <code>GET /api/runs</code>, <code>GET /api/runs/{id}/outputs/{sortie}</code></td><td>Lancer un calcul, historique, résultats</td></tr>
                 <tr><td><code>GET /api/components/{nom}/export</code>, <code>POST /api/components/import[/preview]</code></td><td>Échange XML</td></tr>
+                <tr><td><code>POST /api/curves</code>, <code>PUT/DELETE /api/curves/{id}</code></td><td>Courbes personnalisées (lues avec <code>GET /api/study</code>)</td></tr>
                 <tr><td><code>GET /api/gdx/export</code>, <code>POST /api/gdx/inspect</code>, <code>POST /api/gdx/import[/preview]</code></td><td>Échange GDX</td></tr>
               </tbody>
             </table></div>

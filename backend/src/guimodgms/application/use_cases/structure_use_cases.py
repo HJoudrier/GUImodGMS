@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass, replace
 
 from guimodgms.application.ports.repositories import ParameterValueRepository, StructureRepository
 from guimodgms.domain.entities import (
     ComponentDefinition,
+    CurveDefinition,
     OutputDefinition,
     ParameterDefinition,
     SetDefinition,
@@ -14,6 +16,7 @@ from guimodgms.domain.entities import (
 from guimodgms.domain.errors import ConflictError, EntityNotFoundError, ValidationFailure
 from guimodgms.domain.validation import (
     validate_color,
+    validate_curve_definition,
     validate_identifier,
     validate_output_definition,
     validate_parameter_definition,
@@ -29,6 +32,7 @@ class StudyOverview:
     components: list[ComponentDefinition]
     parameters: list[ParameterDefinition]
     outputs: list[OutputDefinition]
+    curves: list[CurveDefinition]
 
 
 class StructureUseCases:
@@ -49,6 +53,7 @@ class StructureUseCases:
             components=self._structure_repository.list_components(),
             parameters=self._structure_repository.list_parameters(),
             outputs=self._structure_repository.list_outputs(),
+            curves=self._structure_repository.list_curves(),
         )
 
     # ------------------------------------------------------------------ ensembles
@@ -98,6 +103,8 @@ class StructureUseCases:
             raise ConflictError(
                 f"Ensemble utilisé par les paramètres/sorties : {', '.join(parameter_names + output_names)}."
             )
+        self._ensure_not_used_by_curves(set_name, lambda curve: any(
+            axis is not None and axis.source_kind == "set" and axis.source_name == set_name for axis in (curve.x_axis, curve.y_axis)))
         self._structure_repository.delete_set(set_name)
 
     # ------------------------------------------------------------------ composants
@@ -135,6 +142,9 @@ class StructureUseCases:
         for output in self._structure_repository.list_outputs():
             if output.component_name == component_name:
                 self._structure_repository.save_output(replace(output, component_name=None))
+        for curve in self._structure_repository.list_curves():
+            if curve.component_name == component_name:
+                self._structure_repository.save_curve(replace(curve, component_name=None))
         self._structure_repository.delete_component(component_name)
 
     # ------------------------------------------------------------------ paramètres
@@ -165,6 +175,7 @@ class StructureUseCases:
         """Supprime un paramètre et toutes ses valeurs."""
         if self._structure_repository.get_parameter(parameter_name) is None:
             raise EntityNotFoundError(f"Paramètre « {parameter_name} » introuvable.")
+        self._ensure_not_used_by_curves(parameter_name, lambda curve: self._curve_uses_quantity(curve, "parameter", parameter_name))
         self._value_repository.delete_parameter_values(parameter_name)
         self._structure_repository.delete_parameter(parameter_name)
 
@@ -193,7 +204,56 @@ class StructureUseCases:
         """Supprime la déclaration d'une sortie (les anciens calculs conservent leurs valeurs)."""
         if self._structure_repository.get_output(output_name) is None:
             raise EntityNotFoundError(f"Sortie « {output_name} » introuvable.")
+        self._ensure_not_used_by_curves(output_name, lambda curve: self._curve_uses_quantity(curve, "output", output_name))
         self._structure_repository.delete_output(output_name)
+
+    # ------------------------------------------------------------------ courbes personnalisées
+
+    def create_curve(self, curve: CurveDefinition) -> CurveDefinition:
+        """Crée une courbe personnalisée ; un identifiant est généré si `curve_id` est vide."""
+        curve = replace(curve, curve_id=curve.curve_id or uuid.uuid4().hex[:12], label=curve.label.strip())
+        if self._structure_repository.get_curve(curve.curve_id) is not None:
+            raise ConflictError(f"La courbe « {curve.curve_id} » existe déjà.")
+        self._validate_curve(curve)
+        self._structure_repository.save_curve(curve)
+        return curve
+
+    def update_curve(self, curve: CurveDefinition) -> CurveDefinition:
+        """Remplace entièrement la définition d'une courbe existante."""
+        if self._structure_repository.get_curve(curve.curve_id) is None:
+            raise EntityNotFoundError(f"Courbe « {curve.curve_id} » introuvable.")
+        curve = replace(curve, label=curve.label.strip())
+        self._validate_curve(curve)
+        self._structure_repository.save_curve(curve)
+        return curve
+
+    def delete_curve(self, curve_id: str) -> None:
+        """Supprime une courbe (aucune donnée n'est touchée)."""
+        if self._structure_repository.get_curve(curve_id) is None:
+            raise EntityNotFoundError(f"Courbe « {curve_id} » introuvable.")
+        self._structure_repository.delete_curve(curve_id)
+
+    def _validate_curve(self, curve: CurveDefinition) -> None:
+        """Valide la courbe par rapport à l'étude actuelle (ensembles, grandeurs, composant)."""
+        validate_curve_definition(
+            curve, self._sets_by_name(),
+            {p.name: p for p in self._structure_repository.list_parameters()},
+            {o.name: o for o in self._structure_repository.list_outputs()},
+        )
+        self._ensure_component_exists_if_given(curve.component_name)
+
+    @staticmethod
+    def _curve_uses_quantity(curve: CurveDefinition, kind: str, name: str) -> bool:
+        """Vrai si la courbe trace ce paramètre ou cette sortie (en série ou comme axe)."""
+        axes = [axis for axis in (curve.x_axis, curve.y_axis) if axis is not None]
+        return any(s.quantity_kind == kind and s.quantity_name == name for s in curve.series) or any(
+            axis.source_kind == kind and axis.source_name == name for axis in axes)
+
+    def _ensure_not_used_by_curves(self, symbol_name: str, is_used_by) -> None:
+        """Refuse la suppression d'un ensemble, paramètre ou sortie encore tracé par une courbe."""
+        curve_labels = [curve.label for curve in self._structure_repository.list_curves() if is_used_by(curve)]
+        if curve_labels:
+            raise ConflictError(f"« {symbol_name} » est utilisé par les courbes : {', '.join(curve_labels)}. Modifiez-les ou supprimez-les d'abord.")
 
     # ------------------------------------------------------------------ utilitaires internes
 

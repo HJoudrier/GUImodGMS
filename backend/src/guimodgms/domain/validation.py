@@ -8,6 +8,15 @@ from collections.abc import Iterable, Mapping
 from itertools import product
 
 from guimodgms.domain.entities import (
+    CURVE_MODE_SURFACE,
+    CURVE_MODE_XY,
+    CURVE_SURFACE_TYPES,
+    CURVE_XY_TYPES,
+    DIMENSION_MODES,
+    CurveAxisDefinition,
+    CurveDefinition,
+    CurveSeriesDefinition,
+    DimensionChoice,
     IndexedValues,
     OutputDefinition,
     ParameterDefinition,
@@ -200,3 +209,133 @@ def iterate_full_domain(
     if cartesian_product_size(dimension_set_names, all_sets_by_name) > MAX_CARTESIAN_PRODUCT_SIZE:
         raise ValidationFailure("Domaine trop grand pour appliquer une valeur par défaut sur toutes les combinaisons.")
     return product(*(all_sets_by_name[name].elements for name in dimension_set_names))
+
+
+# ---------------------------------------------------------------------- courbes personnalisées
+
+MAX_CURVE_SERIES = 20
+# Types de tracé qui exigent un axe des abscisses par catégories (impossibles sur un axe de valeurs numériques).
+CATEGORY_ONLY_CURVE_TYPES = ("bar", "stacked_bar")
+
+
+def validate_curve_definition(
+    curve: CurveDefinition,
+    sets_by_name: Mapping[str, SetDefinition],
+    parameters_by_name: Mapping[str, ParameterDefinition],
+    outputs_by_name: Mapping[str, OutputDefinition],
+) -> None:
+    """Valide une courbe : types connus, axes et grandeurs existants, et traitement cohérent de chaque dimension.
+
+    Règles principales : chaque axe « ensemble » doit correspondre à exactement une dimension « parcourue » (`point`) de
+    chaque série ; chaque axe « grandeur » doit être relié, par ses dimensions « parcourues », à celles de chaque série.
+    """
+    if not curve.curve_id or not curve.label.strip():
+        raise ValidationFailure("Une courbe a besoin d'un identifiant et d'un libellé.")
+    is_surface = curve.mode == CURVE_MODE_SURFACE
+    if curve.mode not in (CURVE_MODE_XY, CURVE_MODE_SURFACE):
+        raise ValidationFailure(f"Mode de courbe inconnu : « {curve.mode} ».")
+    allowed_types = CURVE_SURFACE_TYPES if is_surface else CURVE_XY_TYPES
+    if curve.chart_type not in allowed_types:
+        raise ValidationFailure(f"Type de tracé « {curve.chart_type} » invalide pour ce mode (attendu : {', '.join(allowed_types)}).")
+    if is_surface and curve.y_axis is None:
+        raise ValidationFailure("Une surface a besoin d'un second axe.")
+    if not is_surface and curve.y_axis is not None:
+        raise ValidationFailure("Une courbe 2D n'a qu'un axe des abscisses.")
+    series_limit = 1 if is_surface else MAX_CURVE_SERIES
+    if not 1 <= len(curve.series) <= series_limit:
+        raise ValidationFailure("Une surface trace exactement une grandeur." if is_surface else f"Une courbe trace de 1 à {MAX_CURVE_SERIES} grandeurs.")
+
+    axes = [curve.x_axis] + ([curve.y_axis] if curve.y_axis is not None else [])
+    if len(axes) == 2 and (axes[0].source_kind, axes[0].source_name) == (axes[1].source_kind, axes[1].source_name):
+        raise ValidationFailure("Les deux axes doivent être différents.")
+    for axis in axes:
+        _validate_curve_axis(axis, sets_by_name, parameters_by_name, outputs_by_name, is_surface)
+        if axis.source_kind != "set" and curve.chart_type in CATEGORY_ONLY_CURVE_TYPES:
+            raise ValidationFailure("Les histogrammes exigent un axe « ensemble » (catégories), pas une grandeur numérique.")
+    for series in curve.series:
+        _validate_curve_series(curve, series, axes, sets_by_name, parameters_by_name, outputs_by_name, is_surface)
+
+
+def _quantity_dimensions(kind: str, name: str, parameters_by_name, outputs_by_name) -> tuple[str, ...]:
+    """Ensembles de définition d'un paramètre ou d'une sortie ; lève si la grandeur n'existe pas."""
+    if kind not in ("parameter", "output"):
+        raise ValidationFailure(f"Type de grandeur inconnu : « {kind} ».")
+    quantity = (parameters_by_name if kind == "parameter" else outputs_by_name).get(name)
+    if quantity is None:
+        raise ValidationFailure(f"{'Paramètre' if kind == 'parameter' else 'Sortie'} « {name} » introuvable.")
+    return quantity.dimension_set_names
+
+
+def _validate_dimension_choices(
+    owner: str, choices: tuple[DimensionChoice, ...], dimension_set_names: tuple[str, ...],
+    sets_by_name: Mapping[str, SetDefinition], allow_all: bool, allow_point: bool = True,
+) -> None:
+    """Un traitement valide par dimension : mode connu, élément fixe existant, pas de « une courbe par élément » si interdit."""
+    if len(choices) != len(dimension_set_names):
+        raise ValidationFailure(f"{owner} : {len(dimension_set_names)} dimension(s) attendue(s), {len(choices)} traitement(s) fourni(s).")
+    for choice, set_name in zip(choices, dimension_set_names):
+        if choice.mode not in DIMENSION_MODES:
+            raise ValidationFailure(f"{owner} : traitement de dimension inconnu « {choice.mode} ».")
+        if choice.mode == "all" and not allow_all:
+            raise ValidationFailure(f"{owner} : « une courbe par élément » n'est pas possible ici.")
+        if choice.mode == "point" and not allow_point:
+            raise ValidationFailure(f"{owner} : la dimension « {set_name} » ne peut pas être parcourue ici.")
+        if choice.mode == "element":
+            target_set = sets_by_name.get(set_name)
+            if choice.element is None or target_set is None or choice.element not in target_set.elements:
+                raise ValidationFailure(f"{owner} : élément « {choice.element} » absent de l'ensemble « {set_name} ».")
+
+
+def _validate_curve_axis(axis: CurveAxisDefinition, sets_by_name, parameters_by_name, outputs_by_name, is_surface: bool) -> None:
+    """Un axe est soit un ensemble simple (catégories), soit une grandeur numérique avec au moins une dimension parcourue."""
+    if axis.source_kind == "set":
+        axis_set = sets_by_name.get(axis.source_name)
+        if axis_set is None or axis_set.is_multidimensional:
+            raise ValidationFailure(f"Axe : ensemble simple « {axis.source_name} » introuvable.")
+        if axis.dimension_choices:
+            raise ValidationFailure("Un axe « ensemble » n'a pas de traitement de dimensions.")
+        return
+    dimensions = _quantity_dimensions(axis.source_kind, axis.source_name, parameters_by_name, outputs_by_name)
+    _validate_dimension_choices(f"Axe « {axis.source_name} »", axis.dimension_choices, dimensions, sets_by_name, allow_all=False)
+    if not any(choice.mode == "point" for choice in axis.dimension_choices):
+        raise ValidationFailure(f"Axe « {axis.source_name} » : au moins une dimension doit être parcourue pour relier ses valeurs à la série.")
+
+
+def _validate_curve_series(
+    curve: CurveDefinition, series: CurveSeriesDefinition, axes: list[CurveAxisDefinition],
+    sets_by_name, parameters_by_name, outputs_by_name, is_surface: bool,
+) -> None:
+    """Valide une série et vérifie que ses dimensions « parcourues » correspondent aux axes."""
+    owner = f"Série « {series.quantity_name} »"
+    dimensions = _quantity_dimensions(series.quantity_kind, series.quantity_name, parameters_by_name, outputs_by_name)
+    _validate_dimension_choices(owner, series.dimension_choices, dimensions, sets_by_name, allow_all=not is_surface)
+    allowed_types = CURVE_SURFACE_TYPES if is_surface else CURVE_XY_TYPES
+    if series.chart_type is not None and series.chart_type not in allowed_types:
+        raise ValidationFailure(f"{owner} : type de tracé « {series.chart_type} » invalide.")
+    if series.value_axis not in ("left", "right") or (is_surface and series.value_axis != "left"):
+        raise ValidationFailure(f"{owner} : axe des ordonnées invalide.")
+    if any(axis.source_kind != "set" for axis in axes) and series.chart_type in CATEGORY_ONLY_CURVE_TYPES:
+        raise ValidationFailure(f"{owner} : histogramme impossible avec un axe numérique.")
+
+    free_positions = [i for i, choice in enumerate(series.dimension_choices) if choice.mode == "point"]
+    for axis in axes:
+        if axis.source_kind != "set":
+            continue
+        position = next((i for i in free_positions if dimensions[i] == axis.source_name), None)
+        if position is None:
+            raise ValidationFailure(f"{owner} : aucune dimension « {axis.source_name} » à parcourir pour l'axe « {axis.source_name} ».")
+        free_positions.remove(position)
+    quantity_axes = [axis for axis in axes if axis.source_kind != "set"]
+    if not quantity_axes and free_positions:
+        extra = ", ".join(dimensions[i] for i in free_positions)
+        raise ValidationFailure(f"{owner} : dimension(s) à parcourir en trop ({extra}) : agrégez-les, fixez-les ou déployez-les en courbes.")
+    for axis in quantity_axes:
+        axis_dimensions = _quantity_dimensions(axis.source_kind, axis.source_name, parameters_by_name, outputs_by_name)
+        available = list(free_positions)
+        for choice, set_name in zip(axis.dimension_choices, axis_dimensions):
+            if choice.mode != "point":
+                continue
+            match = next((i for i in available if dimensions[i] == set_name), None)
+            if match is None:
+                raise ValidationFailure(f"{owner} : la dimension « {set_name} » de l'axe « {axis.source_name} » n'a pas de correspondance dans la série.")
+            available.remove(match)
