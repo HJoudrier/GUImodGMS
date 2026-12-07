@@ -122,6 +122,7 @@ Elle ne demande pas de licence GAMS, seulement un dossier système GAMS (celui d
 
 - **Exporter en GDX** : tous les ensembles (sous-ensembles compris, déclarés avec leur parent) et tous les paramètres avec leurs valeurs saisies. On peut ajouter les sorties d'un calcul : elles sont écrites comme variables (valeur « level »).
 - **Importer un GDX** : le fichier est d'abord lu pour **lister** ses ensembles, paramètres et variables ; vous cochez ce qui vous intéresse, choisissez pour chaque symbole son **rôle** (paramètre d'entrée ou sortie) et son **composant** d'accueil (existant, ou créé dans le dialogue, sous-composant possible). Un aperçu valide la sélection avant toute écriture.
+  - **Filtres** : la liste des paramètres et variables se filtre par texte (nom ou description), par **ensemble sur lequel le symbole est défini** (avec le nombre de symboles par ensemble, et « scalaires ») et par nature. « Cocher les symboles affichés » et « Appliquer aux symboles cochés affichés » n'agissent que sur les lignes visibles : filtrez par ensemble (ex. `b`), cochez, choisissez le composant puis appliquez, pour regrouper d'un coup toutes les grandeurs d'un même ensemble.
   - Les ensembles dont dépendent les symboles choisis (et leurs parents) sont ajoutés automatiquement.
   - Un paramètre dont un domaine n'est pas typé (`*`) demande l'ensemble à utiliser : un ensemble existant, ou un nouveau nom (créé à partir des éléments du fichier).
   - Une variable importée comme « sortie » garde ses valeurs dans un calcul « Import GDX » (page Calculs).
@@ -131,6 +132,15 @@ Elle ne demande pas de licence GAMS, seulement un dossier système GAMS (celui d
   - Non importés (listés avec la raison) : équations, ensembles sans dimension. Les valeurs spéciales (`inf`, `NaN`) sont refusées ; les éléments d'ensemble contenant `.` `,` `/` ou des guillemets aussi.
 - API : `GET /api/gdx/export?run_id=`, `POST /api/gdx/inspect`, `POST /api/gdx/import/preview`, `POST /api/gdx/import` (fichier en base64 dans `gdx_base64`).
 
+## Enregistrer et charger tout un projet
+
+Depuis la vue d'ensemble : **Enregistrer le projet** télécharge un seul fichier `projet.guimodgms.json` ; **Charger un projet** le relit (ici ou sur un autre poste).
+
+- **Contenu** : ensembles (multidimensionnels compris), composants et sous-composants, paramètres, sorties, courbes, et, au choix, les valeurs saisies et l'historique des calculs terminés avec leurs résultats (le fichier peut alors devenir volumineux).
+- **Non inclus** : les réglages de calcul (chemins de GAMS et du modèle, propres à chaque poste) et les dossiers de travail des calculs GAMS (`runs/`).
+- **Charger remplace tout le projet courant.** Un aperçu montre le contenu du fichier et ce qui sera remplacé ; rien n'est écrit avant confirmation. Le fichier est entièrement validé (noms, parents, dimensions, valeurs, courbes) puis écrit dans une seule transaction : un fichier invalide ne modifie jamais le projet. Le chargement est refusé tant qu'un calcul est en cours.
+- API : `GET /api/project/export?include_values=&include_runs=`, `POST /api/project/import/preview`, `POST /api/project/import` (texte du fichier dans `project_text`).
+
 ## Architecture hexagonale (backend)
 
 ```
@@ -138,10 +148,10 @@ backend/src/guimodgms/
   domain/          entités et règles de validation (aucune dépendance externe)
   application/
     ports/         interfaces : dépôts, exécuteur de calcul, rendu du fichier d'entrée, sérialisation d'un composant, fichiers GDX
-    use_cases/     structure de l'étude, valeurs des paramètres, calculs, export/import de composants (XML) et de GDX
+    use_cases/     structure de l'étude, valeurs des paramètres, calculs, export/import de composants (XML), de GDX et de projets complets (JSON)
   adapters/
     inbound/http/  API REST FastAPI (+ service de l'interface compilée)
-    outbound/      persistence (SQLite), gams (CLI + fichier .inc), demo (simulation), xml (fichier de composant), gdx (GAMS Transfer)
+    outbound/      persistence (SQLite), gams (CLI + fichier .inc), demo (simulation), xml (fichier de composant), project_file (fichier de projet JSON), gdx (GAMS Transfer)
   bootstrap.py     racine de composition : seul endroit qui relie ports et adaptateurs
 ```
 

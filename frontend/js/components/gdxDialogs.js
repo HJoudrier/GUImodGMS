@@ -222,30 +222,77 @@ export function openGdxImportDialog() {
     const defaultSelect = selectElement({ id: "gdx-default-component", options: componentOptions(), value: "", ariaLabel: "Composant de destination par défaut",
       onChange: (value) => { defaultComponentName = value; } });
     componentSelects.push(defaultSelect);
+
+    // --- Filtres : texte, ensemble sur lequel le symbole est défini, nature (paramètre / variable).
+    const SCALAR_FILTER = "\u0000scalar";
+    const filter = { text: "", setName: "", kind: "" };
+    const symbolCountBySet = new Map();
+    inspection.symbols.forEach((symbolInfo) => new Set(symbolInfo.domain_names.filter((name) => name !== "*"))
+      .forEach((name) => symbolCountBySet.set(name, (symbolCountBySet.get(name) ?? 0) + 1)));
+    const scalarCount = inspection.symbols.filter((symbolInfo) => symbolInfo.domain_names.length === 0).length;
+    const setFilterOptions = [
+      { value: "", label: "Tous les ensembles" },
+      ...(scalarCount > 0 ? [{ value: SCALAR_FILTER, label: `Sans dimension (scalaires) · ${scalarCount}` }] : []),
+      ...[...symbolCountBySet].sort(([a], [b]) => a.localeCompare(b)).map(([name, count]) => ({ value: name, label: `${name} · ${count}` })),
+    ];
+    const visibleCountLabel = h("span", { class: "muted", role: "status", "aria-live": "polite" });
+    const isVisible = (symbolInfo) => {
+      const textMatches = !filter.text || `${symbolInfo.name} ${symbolInfo.description}`.toLowerCase().includes(filter.text);
+      const setMatches = !filter.setName || (filter.setName === SCALAR_FILTER ? symbolInfo.domain_names.length === 0 : symbolInfo.domain_names.includes(filter.setName));
+      return textMatches && setMatches && (!filter.kind || symbolInfo.kind === filter.kind);
+    };
+    const applyFilter = () => {
+      let visibleCount = 0;
+      symbolRows.forEach(({ row }, position) => {
+        const visible = isVisible(inspection.symbols[position]);
+        row.hidden = !visible;
+        if (visible) visibleCount += 1;
+      });
+      visibleCountLabel.textContent = `${visibleCount} affiché(s) sur ${inspection.symbols.length}`;
+    };
+    const searchInput = h("input", { id: "gdx-filter-text", class: "input", type: "search", placeholder: "Nom ou description", autocomplete: "off",
+      onInput: (event) => { filter.text = event.target.value.trim().toLowerCase(); applyFilter(); } });
+    const setFilterSelect = selectElement({ id: "gdx-filter-set", options: setFilterOptions, value: "", ariaLabel: "Filtrer par ensemble",
+      onChange: (value) => { filter.setName = value; applyFilter(); } });
+    const kindFilterSelect = selectElement({ id: "gdx-filter-kind", ariaLabel: "Filtrer par nature", value: "",
+      options: [{ value: "", label: "Paramètres et variables" }, { value: "parameter", label: "Paramètres" }, { value: "variable", label: "Variables" }],
+      onChange: (value) => { filter.kind = value; applyFilter(); } });
+
     const applyButton = h("button", { type: "button", class: "button", onClick: () => {
-      symbolRows.forEach(({ checkbox, componentSelect }, position) => {
-        if (!checkbox.checked) return;
+      symbolRows.forEach(({ checkbox, componentSelect, row }, position) => {
+        if (!checkbox.checked || row.hidden) return;
         componentSelect.value = defaultSelect.value;
         selectedSymbols.get(inspection.symbols[position].name).componentName = defaultSelect.value;
       });
       schedulePreview();
-    } }, "Appliquer aux symboles cochés");
-    const setAllChecked = (checked) => symbolRows.forEach(({ checkbox, checkboxChange }) => { if (checkbox.checked !== checked) { checkbox.checked = checked; checkboxChange(); } });
+    } }, "Appliquer aux symboles cochés affichés");
+    /** Coche ou décoche les symboles actuellement affichés (ceux que le filtre masque ne changent pas). */
+    const setVisibleChecked = (checked) => symbolRows.forEach(({ row, checkbox, checkboxChange }) => {
+      if (!row.hidden && checkbox.checked !== checked) { checkbox.checked = checked; checkboxChange(); }
+    });
     const unsupportedList = inspection.unsupported.length === 0 ? null
       : h("details", null, h("summary", { class: "muted" }, `${inspection.unsupported.length} symbole(s) non importable(s)`),
           h("ul", null, inspection.unsupported.map((symbol) => h("li", null, h("code", null, symbol.name), ` — ${symbol.reason}`))));
-    return h("section", { class: "gdx-section" },
+    const section = h("section", { class: "gdx-section" },
       h("h3", null, `Paramètres et variables (${inspection.symbols.length})`),
+      h("div", { class: "gdx-toolbar", role: "search", "aria-label": "Filtrer les symboles" },
+        field({ id: "gdx-filter-text", label: "Rechercher", control: searchInput }),
+        field({ id: "gdx-filter-set", label: "Défini sur l'ensemble", control: setFilterSelect }),
+        field({ id: "gdx-filter-kind", label: "Nature", control: kindFilterSelect }),
+        visibleCountLabel),
       h("div", { class: "gdx-toolbar" },
-        h("button", { type: "button", class: "button", onClick: () => setAllChecked(true) }, "Tout cocher"),
-        h("button", { type: "button", class: "button", onClick: () => setAllChecked(false) }, "Tout décocher"),
+        h("button", { type: "button", class: "button", onClick: () => setVisibleChecked(true) }, "Cocher les symboles affichés"),
+        h("button", { type: "button", class: "button", onClick: () => setVisibleChecked(false) }, "Décocher les symboles affichés"),
         field({ id: "gdx-default-component", label: "Composant de destination", control: defaultSelect }), applyButton),
       inspection.symbols.length === 0 ? h("p", { class: "muted" }, "Aucun paramètre ni variable dans ce fichier.")
         : h("div", { class: "table-wrap" }, h("table", { class: "data-table gdx-table" },
           h("thead", null, h("tr", null, h("th", null, "Importer"), h("th", null, "Nom"), h("th", null, "Type"), h("th", null, "Ensembles"), h("th", { class: "number" }, "Valeurs"), h("th", null, "Rôle"), h("th", null, "Composant"))),
           h("tbody", null, symbolRows.map(({ row }) => row)))),
+      h("p", { class: "muted tab-note" }, "Astuce : filtrez par ensemble (ex. toutes les grandeurs définies sur les batteries), cochez les symboles affichés, choisissez leur composant puis « Appliquer »."),
       h("p", { class: "muted tab-note" }, "Une variable importée comme « sortie » garde ses valeurs dans un calcul « Import GDX » consultable dans la page Calculs."),
       unsupportedList);
+    applyFilter();
+    return section;
   };
 
   // ------------------------------------------------------------ composants créés à la volée

@@ -10,6 +10,7 @@ from guimodgms.domain.entities import (
     IndexedValues,
     OutputDefinition,
     ParameterDefinition,
+    ProjectContent,
     RunRecord,
     RunSettings,
     SetDefinition,
@@ -63,6 +64,14 @@ class RunRepository(Protocol):
     def save_run_output_values(self, run_id: str, output_name: str, values: IndexedValues) -> None: ...
     def get_run_output_values(self, run_id: str, output_name: str) -> IndexedValues | None: ...
     def list_run_output_names(self, run_id: str) -> list[str]: ...
+
+
+class ProjectRepository(Protocol):
+    """Remplacement atomique de tout le contenu de l'étude (ensembles, composants, paramètres, valeurs, sorties, courbes, calculs)."""
+
+    def replace_project(self, content: ProjectContent) -> None:
+        """Remplace tout, dans une seule transaction : en cas d'échec, l'étude précédente est intacte."""
+        ...
 
 
 class SettingsRepository(Protocol):

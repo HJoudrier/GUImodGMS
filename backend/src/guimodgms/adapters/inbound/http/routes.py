@@ -25,6 +25,9 @@ from guimodgms.adapters.inbound.http.schemas import (
     ModelInputPreviewSchema,
     OutputSchema,
     ParameterSchema,
+    ProjectCountsSchema,
+    ProjectFileSchema,
+    ProjectPreviewSchema,
     RunSchema,
     RunSettingsSchema,
     SetSchema,
@@ -36,6 +39,7 @@ from guimodgms.adapters.inbound.http.schemas import (
 from guimodgms.application.use_cases.component_exchange_use_cases import ComponentExchangeUseCases
 from guimodgms.application.use_cases.gdx_exchange_use_cases import GdxExchangeUseCases
 from guimodgms.application.use_cases.parameter_value_use_cases import ParameterValueUseCases
+from guimodgms.application.use_cases.project_exchange_use_cases import ProjectExchangeUseCases
 from guimodgms.application.use_cases.run_use_cases import RunUseCases
 from guimodgms.application.use_cases.structure_use_cases import StructureUseCases
 from guimodgms.domain.errors import ValidationFailure
@@ -47,6 +51,7 @@ def build_api_router(
     runs: RunUseCases,
     component_exchange: ComponentExchangeUseCases,
     gdx_exchange: GdxExchangeUseCases,
+    project_exchange: ProjectExchangeUseCases,
 ) -> APIRouter:
     """Construit le routeur de l'API en lui injectant les cas d'usage (aucun état global)."""
     router = APIRouter(prefix="/api")
@@ -150,6 +155,27 @@ def build_api_router(
         return GdxImportResultSchema.from_domain(
             gdx_exchange.import_file(_decode_gdx(payload.gdx_base64), payload.selection.to_domain(), payload.file_name)
         )
+
+    # ------------------------------------------------------------------ projet complet (JSON)
+
+    @router.get("/project/export")
+    def export_project(include_values: bool = True, include_runs: bool = False):
+        """Télécharge tout le projet (structure, courbes, valeurs et, en option, historique des calculs) en JSON."""
+        return Response(
+            content=project_exchange.export_project(include_values, include_runs),
+            media_type="application/json; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="projet.guimodgms.json"'},
+        )
+
+    @router.post("/project/import/preview", response_model=ProjectPreviewSchema)
+    def preview_project_import(payload: ProjectFileSchema):
+        """Analyse un fichier de projet sans rien modifier."""
+        return ProjectPreviewSchema.from_domain(project_exchange.preview_import(payload.project_text))
+
+    @router.post("/project/import", response_model=ProjectCountsSchema)
+    def import_project(payload: ProjectFileSchema):
+        """Charge un fichier de projet : remplace tout le projet courant (tout ou rien)."""
+        return ProjectCountsSchema.from_domain(project_exchange.import_project(payload.project_text))
 
     # ------------------------------------------------------------------ paramètres
 

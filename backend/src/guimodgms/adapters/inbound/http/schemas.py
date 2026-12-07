@@ -15,6 +15,7 @@ from guimodgms.application.use_cases.gdx_exchange_use_cases import (
     SetImportChoice,
     SymbolImportChoice,
 )
+from guimodgms.application.use_cases.project_exchange_use_cases import ProjectCounts, ProjectImportPreview
 from guimodgms.application.use_cases.study_fragment_importer import ImportPolicy
 from guimodgms.application.use_cases.structure_use_cases import StudyOverview
 from guimodgms.domain.entities import (
@@ -580,3 +581,44 @@ class GdxImportResultSchema(BaseModel):
             return [ItemReferenceSchema(kind=r.kind, name=r.name) for r in references]
         return cls(created=convert(result.result.created), updated=convert(result.result.updated),
                    unchanged=convert(result.result.unchanged), run_id=result.run_id)
+
+
+class ProjectFileSchema(StrictModel):
+    """Contenu texte (JSON) d'un fichier de projet, tel que lu par le navigateur."""
+
+    project_text: str = Field(max_length=200_000_000)
+
+
+class ProjectCountsSchema(BaseModel):
+    """Nombre d'éléments de chaque sorte dans un projet."""
+
+    sets: int
+    components: int
+    parameters: int
+    outputs: int
+    curves: int
+    parameters_with_values: int
+    runs: int
+
+    @classmethod
+    def from_domain(cls, counts: ProjectCounts) -> "ProjectCountsSchema":
+        """Construit la réponse depuis le dénombrement du cas d'usage."""
+        return cls(**counts.__dict__)
+
+
+class ProjectPreviewSchema(BaseModel):
+    """Aperçu d'un fichier de projet : son contenu, ce qui sera remplacé et les erreurs bloquantes."""
+
+    file_counts: ProjectCountsSchema | None
+    current_counts: ProjectCountsSchema
+    exported_at: datetime | None
+    blocking_errors: list[str]
+
+    @classmethod
+    def from_domain(cls, preview: ProjectImportPreview) -> "ProjectPreviewSchema":
+        """Construit la réponse depuis l'aperçu du cas d'usage."""
+        return cls(
+            file_counts=ProjectCountsSchema.from_domain(preview.file_counts) if preview.file_counts else None,
+            current_counts=ProjectCountsSchema.from_domain(preview.current_counts),
+            exported_at=preview.exported_at, blocking_errors=preview.blocking_errors,
+        )

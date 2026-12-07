@@ -92,6 +92,11 @@ export const api = {
   previewGdxImport: (gdxBase64, selection) => sendRequest("POST", "/gdx/import/preview", { gdx_base64: gdxBase64, selection }),
   importGdx: (gdxBase64, selection, fileName) => sendRequest("POST", "/gdx/import", { gdx_base64: gdxBase64, selection, file_name: fileName }),
 
+  /** Adresse de téléchargement du fichier de projet (JSON) ; valeurs et historique des calculs sont facultatifs. */
+  projectExportUrl: (includeValues, includeRuns) => `/api/project/export?include_values=${includeValues}&include_runs=${includeRuns}`,
+  previewProjectImport: (projectText) => sendRequest("POST", "/project/import/preview", { project_text: projectText }),
+  importProject: (projectText) => sendRequest("POST", "/project/import", { project_text: projectText }),
+
   createParameter: (parameter) => sendRequest("POST", "/parameters", parameter),
   updateParameter: (parameter) => sendRequest("PUT", `/parameters/${parameter.name}`, parameter),
   deleteParameter: (name) => sendRequest("DELETE", `/parameters/${name}`),

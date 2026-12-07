@@ -11,10 +11,12 @@ from guimodgms.adapters.outbound.gams.gams_command_line_runner import GamsComman
 from guimodgms.adapters.outbound.gams.gams_input_renderer import GamsIncludeFileRenderer
 from guimodgms.adapters.outbound.gdx.gams_transfer_gdx_gateway import GamsTransferGdxGateway
 from guimodgms.adapters.outbound.persistence.sqlite_repository import SqliteRepository
+from guimodgms.adapters.outbound.project_file.json_project_serializer import JsonProjectSerializer
 from guimodgms.adapters.outbound.xml.xml_component_package_serializer import XmlComponentPackageSerializer
 from guimodgms.application.ports.gdx_file_gateway import GdxFileGateway
 from guimodgms.application.use_cases.component_exchange_use_cases import ComponentExchangeUseCases
 from guimodgms.application.use_cases.gdx_exchange_use_cases import GdxExchangeUseCases
+from guimodgms.application.use_cases.project_exchange_use_cases import ProjectExchangeUseCases
 from guimodgms.application.use_cases.study_fragment_importer import StudyFragmentImporter
 from guimodgms.application.use_cases.parameter_value_use_cases import ParameterValueUseCases
 from guimodgms.application.use_cases.run_use_cases import RunUseCases
@@ -30,6 +32,7 @@ class ApplicationContainer:
     run_use_cases: RunUseCases
     component_exchange_use_cases: ComponentExchangeUseCases
     gdx_exchange_use_cases: GdxExchangeUseCases
+    project_exchange_use_cases: ProjectExchangeUseCases
 
 
 def build_application_container(
@@ -60,6 +63,13 @@ def build_application_container(
             value_repository=repository,
             importer=fragment_importer,
             serializer=XmlComponentPackageSerializer(),
+        ),
+        project_exchange_use_cases=ProjectExchangeUseCases(
+            structure_repository=repository,
+            value_repository=repository,
+            run_repository=repository,
+            project_repository=repository,
+            serializer=JsonProjectSerializer(),
         ),
         run_use_cases=RunUseCases(
             structure_repository=repository,

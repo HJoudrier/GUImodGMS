@@ -21,6 +21,7 @@ from guimodgms.domain.entities import (
     IndexedValues,
     OutputDefinition,
     ParameterDefinition,
+    ProjectContent,
     RunRecord,
     RunSettings,
     RunStatus,
@@ -382,6 +383,69 @@ class SqliteRepository:
     def list_run_output_names(self, run_id: str) -> list[str]:
         rows = self._fetch_all("SELECT output_name FROM run_output_values WHERE run_id = ? ORDER BY rowid", (run_id,))
         return [row["output_name"] for row in rows]
+
+    # ------------------------------------------------------------------ projet complet
+
+    def replace_project(self, content: ProjectContent) -> None:
+        """Vide les tables de l'étude et les remplit avec `content`, dans UNE transaction (tout ou rien).
+
+        Les réglages de calcul (table `settings`) ne sont pas touchés.
+        """
+        with closing(self._connect()) as connection, connection:  # `with connection` : commit, ou rollback si exception
+            for table_name in ("sets", "components", "parameters", "parameter_values", "outputs", "curves",
+                               "runs", "run_output_values"):
+                connection.execute(f"DELETE FROM {table_name}")
+            for set_definition in content.sets:
+                connection.execute(
+                    """INSERT INTO sets (name, label, description, parent_set_name, is_time_axis, elements_json,
+                                         dimension_set_names_json, tuples_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (set_definition.name, set_definition.label, set_definition.description, set_definition.parent_set_name,
+                     int(set_definition.is_time_axis), json.dumps(list(set_definition.elements)),
+                     json.dumps(list(set_definition.dimension_set_names)),
+                     json.dumps([list(member) for member in set_definition.tuples])),
+                )
+            for component in content.components:
+                connection.execute(
+                    "INSERT INTO components (name, label, description, color, parent_component_name) VALUES (?, ?, ?, ?, ?)",
+                    (component.name, component.label, component.description, component.color, component.parent_component_name),
+                )
+            for parameter in content.parameters:
+                connection.execute(
+                    """INSERT INTO parameters (name, label, unit, description, dimension_set_names_json, component_name,
+                                               default_value) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                    (parameter.name, parameter.label, parameter.unit, parameter.description,
+                     json.dumps(list(parameter.dimension_set_names)), parameter.component_name, parameter.default_value),
+                )
+            for parameter_name, values in content.parameter_values.items():
+                connection.execute(
+                    "INSERT INTO parameter_values (parameter_name, entries_json) VALUES (?, ?)",
+                    (parameter_name, encode_indexed_values(values)),
+                )
+            for output in content.outputs:
+                connection.execute(
+                    """INSERT INTO outputs (name, label, unit, description, dimension_set_names_json, component_name)
+                       VALUES (?, ?, ?, ?, ?, ?)""",
+                    (output.name, output.label, output.unit, output.description,
+                     json.dumps(list(output.dimension_set_names)), output.component_name),
+                )
+            for curve in content.curves:
+                connection.execute(
+                    "INSERT INTO curves (curve_id, label, description, component_name, definition_json) VALUES (?, ?, ?, ?, ?)",
+                    (curve.curve_id, curve.label, curve.description, curve.component_name, encode_curve_definition(curve)),
+                )
+            for project_run in content.runs:
+                record = project_run.record
+                connection.execute(
+                    """INSERT INTO runs (run_id, label, status, runner_kind, created_at, finished_at, log_text, error_message)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (record.run_id, record.label, record.status.value, record.runner_kind, record.created_at.isoformat(),
+                     record.finished_at.isoformat() if record.finished_at else None, record.log_text, record.error_message),
+                )
+                for output_name, values in project_run.output_values.items():
+                    connection.execute(
+                        "INSERT INTO run_output_values (run_id, output_name, entries_json) VALUES (?, ?, ?)",
+                        (record.run_id, output_name, encode_indexed_values(values)),
+                    )
 
     # ------------------------------------------------------------------ réglages
 

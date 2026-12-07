@@ -204,6 +204,33 @@ class CurveDefinition:
     description: str = ""
 
 
+# ---------------------------------------------------------------------- projet complet
+
+@dataclass
+class ProjectRun:
+    """Un calcul de l'historique avec les valeurs de sortie qu'il a produites (nom de sortie -> valeurs)."""
+
+    record: RunRecord
+    output_values: dict[str, IndexedValues] = field(default_factory=dict)
+
+
+@dataclass
+class ProjectContent:
+    """Tout le contenu d'un projet : structure de l'étude, valeurs saisies, courbes et (facultativement) historique des calculs.
+
+    Les réglages de calcul (chemins de GAMS, du modèle) sont propres à la machine et ne font pas partie du projet.
+    """
+
+    sets: list[SetDefinition] = field(default_factory=list)
+    components: list[ComponentDefinition] = field(default_factory=list)
+    parameters: list[ParameterDefinition] = field(default_factory=list)
+    outputs: list[OutputDefinition] = field(default_factory=list)
+    curves: list[CurveDefinition] = field(default_factory=list)
+    parameter_values: dict[str, IndexedValues] = field(default_factory=dict)
+    runs: list[ProjectRun] = field(default_factory=list)
+    exported_at: datetime | None = None
+
+
 @dataclass
 class ComponentPackage:
     """Contenu échangeable d'un composant : de quoi le recréer dans une autre étude (export/import).
