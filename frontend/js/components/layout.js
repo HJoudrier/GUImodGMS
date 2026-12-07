@@ -47,7 +47,9 @@ export function createLayout() {
             navLink(`/components/${component.name}`, [h("span", { class: "color-dot", style: { background: component.color }, "aria-hidden": "true" }), ` ${component.label}`], { depth })),
           hasUnassigned ? navLink("/components/_unassigned", [icon("box"), " Non rattachés"]) : null,
         )),
-      h("div", { class: "sidebar-footer" }, themeButton),
+      h("div", { class: "sidebar-footer" },
+        h("a", { class: "nav-link", href: "/guide.html", "data-external": "" }, icon("info"), " Aide et documentation"),
+        themeButton),
     );
   }
   return { shell, outlet, renderSidebar };

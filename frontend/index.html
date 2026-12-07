@@ -26,28 +26,40 @@
         window.guimodgmsReportStartupProblem = function (kind, detail) {
           if (isReported || document.querySelector(".app-shell")) return;
           isReported = true;
+          var isFile = window.location.protocol === "file:";
           var message;
-          if (window.location.protocol === "file:") {
+          if (isFile) {
             message = "Cette page a été ouverte directement depuis un fichier (file://). Les navigateurs interdisent alors " +
-              "de charger les modules JavaScript, d'où la page blanche. Dans un terminal, placez-vous dans le dossier backend, lancez « python -m guimodgms.main », " +
-              "puis ouvrez http://127.0.0.1:8000 dans le navigateur.";
+              "de charger les modules JavaScript, d'où la page blanche. Il faut lancer le backend Python (il sert aussi l'interface), " +
+              "puis ouvrir http://127.0.0.1:8000 dans le navigateur.";
           } else if (kind === "module-load") {
-            message = "Le fichier /js/app.js n'a pas pu être chargé (serveur arrêté, mauvaise adresse ou type MIME incorrect). " +
-              "Vérifiez que le serveur Python tourne et ouvrez http://127.0.0.1:8000.";
+            message = "Le fichier /js/app.js n'a pas pu être chargé : le backend n'est probablement pas lancé (ou la page n'est pas servie par lui). " +
+              "Lancez-le, puis ouvrez http://127.0.0.1:8000.";
           } else if (kind === "runtime") {
             message = "Une erreur JavaScript a interrompu le démarrage : " + detail;
           } else {
-            message = "L'application n'a pas démarré après quelques secondes. Ouvrez la console du navigateur (touche F12, onglet Console) pour voir l'erreur.";
+            message = "L'application n'a pas démarré après quelques secondes. Si le backend n'est pas lancé, voici comment le démarrer ; " +
+              "sinon ouvrez la console du navigateur (touche F12, onglet Console) pour voir l'erreur.";
           }
+          // Cette boîte n'utilise que des styles en ligne : elle reste lisible même si la feuille de style n'a pas chargé.
           var box = document.createElement("div");
           box.setAttribute("role", "alert");
-          box.style.cssText = "max-width:640px;margin:48px auto;padding:20px 24px;border:2px solid #b91c1c;border-radius:10px;background:#fff;color:#0f172a;font:16px/1.5 system-ui,sans-serif";
-          var heading = document.createElement("strong");
-          heading.textContent = "GUImodGMS n'a pas pu démarrer";
-          var text = document.createElement("p");
-          text.textContent = message;
-          box.appendChild(heading);
-          box.appendChild(text);
+          box.style.cssText = "max-width:680px;margin:40px auto;padding:20px 24px;border:2px solid #b91c1c;border-radius:10px;background:#fff;color:#0f172a;font:16px/1.5 system-ui,sans-serif";
+          function add(tag, text, style) {
+            var element = document.createElement(tag);
+            element.textContent = text;
+            if (style) element.style.cssText = style;
+            box.appendChild(element);
+            return element;
+          }
+          add("strong", "GUImodGMS n'a pas pu démarrer");
+          add("p", message);
+          add("p", "Pour lancer le backend (depuis le dossier du projet) :", "margin-bottom:4px");
+          add("pre", "cd backend\npy -m guimodgms.main        (Windows : PowerShell)\npython3 -m guimodgms.main     (macOS / Linux)",
+            "margin:0 0 12px;padding:10px 12px;background:#f1f5f9;border:1px solid #cbd5e1;border-radius:6px;overflow-x:auto;font:14px/1.5 ui-monospace,Consolas,monospace");
+          add("p", "Première utilisation : py -m pip install -e \".[dev]\" (depuis le dossier backend).", "margin:0 0 12px");
+          var guideLink = add("a", "Ouvrir le guide d'installation et la documentation", "color:#0369a1;font-weight:600");
+          guideLink.href = isFile ? "guide.html" : "/guide.html";
           (document.getElementById("root") || document.body).appendChild(box);
         };
         window.addEventListener("error", function (event) {

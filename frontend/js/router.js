@@ -51,7 +51,7 @@ export function startRouter() {
   document.addEventListener("click", (event) => {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
-    if (!link || link.hasAttribute("download") || link.target === "_blank" || link.origin !== window.location.origin || !link.getAttribute("href").startsWith("/")) return;
+    if (!link || link.hasAttribute("download") || link.hasAttribute("data-external") || link.target === "_blank" || link.origin !== window.location.origin || !link.getAttribute("href").startsWith("/")) return;
     event.preventDefault();
     void navigate(link.pathname + link.search);
   });

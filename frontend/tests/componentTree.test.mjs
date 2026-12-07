@@ -40,3 +40,15 @@ test("files are encoded to base64 in chunks without corrupting bytes", async () 
   const encoded = await encodeFileToBase64(new File([bytes], "x.gdx"));
   assert.deepEqual(new Uint8Array(Buffer.from(encoded, "base64")), bytes);
 });
+
+test("only non-JSON error pages are treated as a missing backend", async () => {
+  const { looksLikeMissingBackend } = await import("../js/api.js");
+  assert.equal(looksLikeMissingBackend(404, "text/html; charset=utf-8"), true); // serveur statique sans backend
+  assert.equal(looksLikeMissingBackend(200, "text/html"), true); // page d'accueil renvoyée à la place de l'API
+  assert.equal(looksLikeMissingBackend(502, "text/plain"), true); // proxy sans backend derrière
+  assert.equal(looksLikeMissingBackend(503, null), true);
+  assert.equal(looksLikeMissingBackend(503, "application/json"), false); // vrai backend : GAMS Transfer absent
+  assert.equal(looksLikeMissingBackend(404, "application/json"), false);
+  assert.equal(looksLikeMissingBackend(500, "text/plain; charset=utf-8"), false); // erreur interne du backend, pas une absence
+  assert.equal(looksLikeMissingBackend(200, "application/json"), false);
+});

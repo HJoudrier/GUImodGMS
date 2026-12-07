@@ -8,13 +8,43 @@ export class ApiError extends Error {
   }
 }
 
+/** Le backend est injoignable (arrêté, pas lancé, ou page servie par autre chose qu'un backend GUImodGMS). */
+export class BackendUnreachableError extends ApiError {
+  constructor() {
+    super("Le backend ne répond pas. Lancez-le (voir le guide), puis réessayez.", 0);
+  }
+}
+
+/**
+ * Indique si une réponse HTTP ne peut pas venir du backend GUImodGMS : un vrai backend répond toujours en JSON
+ * (même pour les erreurs). Une page HTML (serveur statique, page d'erreur d'un proxy) ou un 502/503/504 sans JSON
+ * signifie qu'il n'est pas là.
+ */
+export function looksLikeMissingBackend(statusCode, contentType) {
+  const isJson = (contentType ?? "").includes("json");
+  if (isJson) return false;
+  return (contentType ?? "").includes("html") || [502, 503, 504].includes(statusCode);
+}
+
+/** Signale à l'application que le backend est injoignable (elle affiche alors l'aide au démarrage). */
+function announceBackendUnreachable() {
+  if (typeof window !== "undefined") window.dispatchEvent(new Event("backend-unreachable"));
+  return new BackendUnreachableError();
+}
+
 /** Envoie une requête JSON et renvoie la réponse décodée (undefined pour un 204). */
 async function sendRequest(method, path, body) {
-  const response = await fetch(`/api${path}`, {
-    method,
-    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  let response;
+  try {
+    response = await fetch(`/api${path}`, {
+      method,
+      headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw announceBackendUnreachable(); // réseau coupé, connexion refusée : le serveur ne tourne pas
+  }
+  if (looksLikeMissingBackend(response.status, response.headers.get("content-type"))) throw announceBackendUnreachable();
   if (!response.ok) {
     let message = `Erreur ${response.status}`;
     try {
