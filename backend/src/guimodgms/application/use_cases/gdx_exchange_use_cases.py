@@ -25,6 +25,7 @@ from guimodgms.domain.entities import (
     ComponentDefinition,
     GdxContent,
     GdxDataSymbol,
+    GdxRelationSymbol,
     GdxSetSymbol,
     GdxUnsupportedSymbol,
     OutputDefinition,
@@ -52,9 +53,14 @@ class GdxSetInfo:
 
     name: str
     description: str
-    parent_name: str
-    element_count: int
+    parent_name: str  # « * » (univers) ou ensemble parent ; vide pour un ensemble multidimensionnel
+    element_count: int  # éléments (ensemble simple) ou n-uplets (ensemble multidimensionnel)
     exists_in_study: bool
+    dimension: int = 1  # 1 = ensemble simple ; ≥ 2 = ensemble multidimensionnel (relation)
+    domain_names: tuple[str, ...] = ()  # un nom d'ensemble par dimension (ensemble multidimensionnel)
+    # Explique pourquoi le parent déclaré ne peut pas être gardé (lui-même, cycle, introuvable…) : l'ensemble sera alors
+    # défini sur l'ensemble universel. `None` si le parent déclaré est utilisable.
+    parent_problem: str | None = None
 
 
 @dataclass(frozen=True)
@@ -93,10 +99,17 @@ class NewComponentRequest:
 
 @dataclass(frozen=True)
 class SetImportChoice:
-    """Ensemble du fichier à importer."""
+    """Ensemble du fichier à importer.
+
+    `use_universe` : définir l'ensemble sur l'ensemble universel (sans parent), quel que soit son domaine dans le fichier.
+    `dimension_set_names` : pour un ensemble multidimensionnel, l'ensemble à utiliser pour chaque dimension (utile
+    seulement pour les dimensions de domaine « * » ; sinon l'ensemble est déduit des éléments rencontrés).
+    """
 
     name: str
     is_time_axis: bool = False
+    use_universe: bool = False
+    dimension_set_names: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -155,6 +168,12 @@ class GdxExchangeUseCases:
         content = GdxContent()
         sets = self._structure_repository.list_sets()
         for set_definition in sort_sets_parents_first(sets):
+            if set_definition.is_multidimensional:
+                content.relations.append(GdxRelationSymbol(
+                    name=set_definition.name, description=set_definition.label,
+                    domain_names=set_definition.dimension_set_names, tuples=set_definition.tuples,
+                ))
+                continue
             content.sets.append(GdxSetSymbol(
                 name=set_definition.name, description=set_definition.label,
                 parent_name=set_definition.parent_set_name or UNIVERSE, elements=set_definition.elements,
@@ -190,11 +209,28 @@ class GdxExchangeUseCases:
         content = self._gdx_gateway.read(gdx_bytes)
         study_set_names = {s.name for s in self._structure_repository.list_sets()}
         study_kinds = self._kind_of_study_names()
+        gdx_sets = {s.name: s for s in content.sets}
+        relation_names = {r.name for r in content.relations}
+        set_infos = []
+        for gdx_set in content.sets:
+            parent_name = self._canonical_name(gdx_set.parent_name, content.aliases)
+            _parent, problem = self._resolve_parent(gdx_set.name, gdx_sets, relation_names, content.aliases, self._study_sets_by_name())
+            set_infos.append(GdxSetInfo(
+                gdx_set.name, gdx_set.description, parent_name, len(gdx_set.elements), gdx_set.name in study_set_names,
+                parent_problem=problem,
+            ))
+        for relation in content.relations:
+            set_infos.append(GdxSetInfo(
+                relation.name, relation.description, "", len(relation.tuples), relation.name in study_set_names,
+                dimension=len(relation.domain_names),
+                domain_names=tuple(self._canonical_name(name, content.aliases) for name in relation.domain_names),
+            ))
         return GdxInspection(
-            sets=[GdxSetInfo(s.name, s.description, s.parent_name, len(s.elements), s.name in study_set_names) for s in content.sets],
+            sets=set_infos,
             symbols=[
                 GdxSymbolInfo(
-                    name=symbol.name, kind=symbol.kind, description=symbol.description, domain_names=symbol.domain_names,
+                    name=symbol.name, kind=symbol.kind, description=symbol.description,
+                    domain_names=tuple(self._canonical_name(name, content.aliases) for name in symbol.domain_names),
                     record_count=len(symbol.records), suggested_role=ROLE_OUTPUT if symbol.kind == "variable" else ROLE_PARAMETER,
                     exists_in_study_as=study_kinds.get(symbol.name),
                 )
@@ -202,6 +238,51 @@ class GdxExchangeUseCases:
             ],
             unsupported=content.unsupported,
         )
+
+    def _study_sets_by_name(self) -> dict[str, SetDefinition]:
+        """Ensembles de l'étude, indexés par nom."""
+        return {s.name: s for s in self._structure_repository.list_sets()}
+
+    @staticmethod
+    def _canonical_name(domain_name: str, aliases: dict[str, str]) -> str:
+        """Remplace un alias GAMS par l'ensemble qu'il désigne (« * » pour l'univers) ; les alias en chaîne sont suivis."""
+        seen: set[str] = set()
+        while domain_name in aliases and domain_name not in seen:
+            seen.add(domain_name)
+            domain_name = aliases[domain_name]
+        return domain_name
+
+    def _resolve_parent(
+        self,
+        set_name: str,
+        gdx_sets: dict[str, GdxSetSymbol],
+        relation_names: set[str],
+        aliases: dict[str, str],
+        study_sets: dict[str, SetDefinition],
+    ) -> tuple[str | None, str | None]:
+        """Parent réellement utilisable pour l'ensemble `set_name` du fichier, et la raison d'un éventuel repli.
+
+        Renvoie `(parent, problème)` : `parent` vaut `None` quand l'ensemble est défini sur l'ensemble universel, soit parce
+        que le fichier le déclare ainsi (`problème` vaut alors `None`), soit par repli (`problème` explique pourquoi) :
+        domaine égal à l'ensemble lui-même, cycle de domaines, domaine multidimensionnel ou introuvable.
+        """
+        declared = self._canonical_name(gdx_sets[set_name].parent_name, aliases)
+        if declared == UNIVERSE:
+            return None, None
+        if declared == set_name:
+            return None, "se déclare lui-même comme domaine"
+        # Cycle : on remonte la chaîne de domaines ; si elle revient sur l'ensemble, il en fait partie.
+        chain, current = [set_name], declared
+        while current in gdx_sets and current not in chain:
+            chain.append(current)
+            current = self._canonical_name(gdx_sets[current].parent_name, aliases)
+        if current == set_name:
+            return None, "fait partie d'un cycle de domaines (" + " → ".join(chain + [set_name]) + ")"
+        if declared in relation_names or (declared in study_sets and declared not in gdx_sets and study_sets[declared].is_multidimensional):
+            return None, f"son domaine « {declared} » est un ensemble multidimensionnel"
+        if declared not in gdx_sets and declared not in study_sets:
+            return None, f"son domaine « {declared} » est introuvable"
+        return declared, None
 
     def _kind_of_study_names(self) -> dict[str, str]:
         """Type (ensemble, paramètre, sortie) de chaque nom déjà utilisé dans l'étude."""
@@ -258,12 +339,15 @@ class GdxExchangeUseCases:
         """Transforme la sélection en `StudyFragment`. Renvoie aussi des remarques d'affichage et les erreurs de sélection."""
         errors: list[str] = []
         notes: dict[tuple[str, str], str] = {}
+        aliases = content.aliases
+        canonical = lambda name: self._canonical_name(name, aliases)  # noqa: E731 - raccourci local
         gdx_sets = {s.name: s for s in content.sets}
+        gdx_relations = {r.name: r for r in content.relations}
         gdx_symbols = {s.name: s for s in content.data_symbols}
         unsupported = {s.name: s for s in content.unsupported}
-        study_sets = {s.name: s for s in self._structure_repository.list_sets()}
-        time_axis_names = {choice.name for choice in selection.sets if choice.is_time_axis}
-        explicitly_selected_sets = {choice.name for choice in selection.sets}
+        study_sets = self._study_sets_by_name()
+        set_choices = {choice.name: choice for choice in selection.sets}
+        explicitly_selected_sets = set(set_choices)
 
         fragment = StudyFragment()
         for new_component in selection.new_components:
@@ -272,6 +356,19 @@ class GdxExchangeUseCases:
                 color=NEW_COMPONENT_COLORS[len(fragment.components) % len(NEW_COMPONENT_COLORS)],
                 parent_component_name=new_component.parent_component_name,
             ))
+
+        def dimensions_of(owner_name: str, domain_names: tuple[str, ...], requested: tuple[str, ...] | None) -> tuple[str, ...] | None:
+            """Ensemble utilisé pour chaque dimension d'un symbole ou d'une relation : celui demandé, sinon le domaine
+            (alias résolu), sinon un ensemble déduit des éléments (domaine « * »). `None` si la demande est invalide."""
+            if requested is not None and len(requested) != len(domain_names):
+                errors.append(f"« {owner_name} » : {len(domain_names)} dimension(s) attendue(s).")
+                return None
+            names = []
+            for position, domain_name in enumerate(domain_names):
+                requested_name = (requested[position].strip() if requested else "") or ""
+                domain_name = canonical(domain_name)
+                names.append(requested_name or (domain_name if domain_name != UNIVERSE else f"{owner_name}_dim{position + 1}"))
+            return tuple(names)
 
         # 1. Symboles de données choisis et ensemble utilisé pour chacune de leurs dimensions.
         chosen: list[tuple[SymbolImportChoice, GdxDataSymbol, tuple[str, ...]]] = []
@@ -285,15 +382,19 @@ class GdxExchangeUseCases:
             if choice.role not in (ROLE_PARAMETER, ROLE_OUTPUT):
                 errors.append(f"Rôle inconnu « {choice.role} » pour « {choice.name} ».")
                 continue
-            requested = choice.dimension_set_names
-            if requested is not None and len(requested) != len(symbol.domain_names):
-                errors.append(f"« {choice.name} » : {len(symbol.domain_names)} dimension(s) attendue(s).")
+            dimension_sets = dimensions_of(symbol.name, symbol.domain_names, choice.dimension_set_names)
+            if dimension_sets is not None:
+                chosen.append((choice, symbol, dimension_sets))
+
+        # 1 bis. Ensembles multidimensionnels choisis et ensemble utilisé pour chacune de leurs dimensions.
+        chosen_relations: list[tuple[GdxRelationSymbol, tuple[str, ...]]] = []
+        for set_choice in selection.sets:
+            relation = gdx_relations.get(set_choice.name)
+            if relation is None:
                 continue
-            dimension_sets = []
-            for position, domain_name in enumerate(symbol.domain_names):
-                requested_name = (requested[position].strip() if requested else "") or ""
-                dimension_sets.append(requested_name or (domain_name if domain_name != UNIVERSE else f"{symbol.name}_dim{position + 1}"))
-            chosen.append((choice, symbol, tuple(dimension_sets)))
+            dimension_sets = dimensions_of(relation.name, relation.domain_names, set_choice.dimension_set_names)
+            if dimension_sets is not None:
+                chosen_relations.append((relation, dimension_sets))
 
         # 2. Ensembles nécessaires : ceux choisis, ceux requis par un symbole choisi, et les parents des deux.
         resolved: dict[str, SetDefinition] = {}
@@ -303,18 +404,29 @@ class GdxExchangeUseCases:
             """Décide de la provenance de l'ensemble `set_name` : fichier, étude déjà existante, ou déduit des éléments."""
             if set_name in resolved or set_name in in_progress:
                 return
+            if set_name in gdx_relations:
+                if required_by is not None:
+                    errors.append(f"« {set_name} » est un ensemble multidimensionnel : il ne peut pas servir de dimension à « {required_by} ».")
+                return
             in_progress.add(set_name)
             if set_name in gdx_sets and (set_name in explicitly_selected_sets or set_name not in study_sets):
                 gdx_set = gdx_sets[set_name]
-                parent_name = None if gdx_set.parent_name == UNIVERSE else gdx_set.parent_name
+                parent_name, problem = self._resolve_parent(set_name, gdx_sets, set(gdx_relations), aliases, study_sets)
+                forced_universe = set_choices.get(set_name, SetImportChoice(set_name)).use_universe
+                if forced_universe:
+                    parent_name = None
+                    notes[("set", set_name)] = "défini sur l'ensemble universel (choix de l'utilisateur)"
+                elif problem is not None:
+                    notes[("set", set_name)] = f"défini sur l'ensemble universel : {problem}"
                 if parent_name is not None:
                     resolve(parent_name, set_name)
                 resolved[set_name] = SetDefinition(
                     name=set_name, label=gdx_set.description.strip() or set_name, elements=gdx_set.elements,
-                    parent_set_name=parent_name, is_time_axis=set_name in time_axis_names,
+                    parent_set_name=parent_name, is_time_axis=bool(set_choices.get(set_name) and set_choices[set_name].is_time_axis),
                 )
                 if set_name not in explicitly_selected_sets:
-                    notes[("set", set_name)] = f"ajouté car requis par « {required_by} »"
+                    required_note = f"ajouté car requis par « {required_by} »"
+                    notes[("set", set_name)] = f"{notes[('set', set_name)]} · {required_note}" if ("set", set_name) in notes else required_note
             elif set_name in study_sets:
                 pass  # on s'appuie sur l'ensemble existant de l'étude
             elif set_name in inferred_elements or required_by is not None and set_name not in gdx_sets:
@@ -323,12 +435,15 @@ class GdxExchangeUseCases:
                 errors.append(f"Ensemble « {set_name} » introuvable.")
             in_progress.discard(set_name)
 
-        for set_name in selection.sets:
-            if set_name.name not in gdx_sets:
-                errors.append(f"L'ensemble « {set_name.name} » est absent du fichier.")
+        for set_choice in selection.sets:
+            if set_choice.name not in gdx_sets and set_choice.name not in gdx_relations:
+                errors.append(f"L'ensemble « {set_choice.name} » est absent du fichier.")
         for choice, symbol, dimension_sets in chosen:
             for set_name in dimension_sets:
                 resolve(set_name, choice.name)
+        for relation, dimension_sets in chosen_relations:
+            for set_name in dimension_sets:
+                resolve(set_name, relation.name)
         for set_choice in selection.sets:
             if set_choice.name in gdx_sets:
                 resolve(set_choice.name, None)
@@ -339,9 +454,23 @@ class GdxExchangeUseCases:
                 if set_name in inferred_elements:
                     for index_tuple in symbol.records:
                         inferred_elements[set_name][index_tuple[position]] = None
+        for relation, dimension_sets in chosen_relations:
+            for position, set_name in enumerate(dimension_sets):
+                if set_name in inferred_elements:
+                    for member in relation.tuples:
+                        inferred_elements[set_name][member[position]] = None
         for set_name, elements in inferred_elements.items():
             resolved[set_name] = SetDefinition(name=set_name, label=set_name, elements=tuple(elements))
             notes[("set", set_name)] = "déduit des éléments rencontrés dans le fichier"
+
+        # 3 bis. Ensembles multidimensionnels : leurs dimensions sont maintenant connues.
+        for relation, dimension_sets in chosen_relations:
+            if relation.name in study_sets and not study_sets[relation.name].is_multidimensional:
+                errors.append(f"« {relation.name} » existe dans l'étude comme ensemble simple : renommez-le ou supprimez l'ensemble existant.")
+            resolved[relation.name] = SetDefinition(
+                name=relation.name, label=relation.description.strip() or relation.name,
+                elements=(), dimension_set_names=dimension_sets, tuples=relation.tuples,
+            )
         fragment.sets = list(resolved.values())
 
         # 4. Paramètres et sorties.

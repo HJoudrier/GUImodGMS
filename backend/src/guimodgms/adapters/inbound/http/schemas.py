@@ -44,12 +44,16 @@ class SetSchema(StrictModel):
     parent_set_name: str | None = None
     is_time_axis: bool = False
     description: str = ""
+    # Ensemble multidimensionnel : ensembles de définition (≥ 2) et n-uplets ; `elements` reste alors vide.
+    dimension_set_names: list[str] = Field(default_factory=list)
+    tuples: list[list[str]] = Field(default_factory=list)
 
     def to_domain(self) -> SetDefinition:
         """Convertit la requête en entité du domaine."""
         return SetDefinition(
             name=self.name, label=self.label, elements=tuple(self.elements),
             parent_set_name=self.parent_set_name, is_time_axis=self.is_time_axis, description=self.description,
+            dimension_set_names=tuple(self.dimension_set_names), tuples=tuple(tuple(member) for member in self.tuples),
         )
 
     @classmethod
@@ -58,7 +62,8 @@ class SetSchema(StrictModel):
         return cls(
             name=set_definition.name, label=set_definition.label, elements=list(set_definition.elements),
             parent_set_name=set_definition.parent_set_name, is_time_axis=set_definition.is_time_axis,
-            description=set_definition.description,
+            description=set_definition.description, dimension_set_names=list(set_definition.dimension_set_names),
+            tuples=[list(member) for member in set_definition.tuples],
         )
 
 
@@ -346,6 +351,8 @@ class SetChoiceSchema(StrictModel):
 
     name: str
     is_time_axis: bool = False
+    use_universe: bool = False
+    dimension_set_names: list[str] | None = None
 
 
 class SymbolChoiceSchema(StrictModel):
@@ -368,7 +375,11 @@ class GdxSelectionSchema(StrictModel):
     def to_domain(self) -> GdxImportSelection:
         """Convertit la requête en sélection du cas d'usage."""
         return GdxImportSelection(
-            sets=[SetImportChoice(s.name, s.is_time_axis) for s in self.sets],
+            sets=[
+                SetImportChoice(s.name, s.is_time_axis, s.use_universe,
+                                tuple(s.dimension_set_names) if s.dimension_set_names is not None else None)
+                for s in self.sets
+            ],
             symbols=[
                 SymbolImportChoice(s.name, s.role, s.component_name,
                                    tuple(s.dimension_set_names) if s.dimension_set_names is not None else None)
@@ -399,6 +410,9 @@ class GdxSetInfoSchema(BaseModel):
     parent_name: str
     element_count: int
     exists_in_study: bool
+    dimension: int = 1
+    domain_names: list[str] = []
+    parent_problem: str | None = None
 
 
 class GdxSymbolInfoSchema(BaseModel):
@@ -432,7 +446,7 @@ class GdxInspectionSchema(BaseModel):
     def from_domain(cls, inspection: GdxInspection) -> "GdxInspectionSchema":
         """Construit la réponse depuis l'inspection du cas d'usage."""
         return cls(
-            sets=[GdxSetInfoSchema(**vars(s)) for s in inspection.sets],
+            sets=[GdxSetInfoSchema(**{**vars(s), "domain_names": list(s.domain_names)}) for s in inspection.sets],
             symbols=[GdxSymbolInfoSchema(**{**vars(s), "domain_names": list(s.domain_names)}) for s in inspection.symbols],
             unsupported=[GdxUnsupportedSchema(**vars(u)) for u in inspection.unsupported],
         )

@@ -67,6 +67,10 @@ class StructureUseCases:
         Un sous-ensemble qui n'est plus inclus dans son parent fait échouer la modification.
         """
         previous_set = self._get_set_or_raise(set_definition.name)
+        if previous_set.is_multidimensional != set_definition.is_multidimensional:
+            raise ValidationFailure(
+                "Un ensemble ne peut pas passer de simple à multidimensionnel (ni l'inverse) : supprimez-le puis recréez-le."
+            )
         all_sets_by_name = self._sets_by_name()
         all_sets_by_name[set_definition.name] = set_definition
         validate_set_definition(set_definition, all_sets_by_name)
@@ -75,6 +79,7 @@ class StructureUseCases:
         if removed_elements:
             self._ensure_child_sets_remain_included(set_definition)
             self._prune_parameter_values_using_removed_elements(set_definition.name, removed_elements, all_sets_by_name)
+            self._prune_multidimensional_sets_using_removed_elements(set_definition.name, removed_elements)
         self._structure_repository.save_set(set_definition)
         return set_definition
 
@@ -84,6 +89,9 @@ class StructureUseCases:
         child_set_names = [s.name for s in self._structure_repository.list_sets() if s.parent_set_name == set_name]
         if child_set_names:
             raise ConflictError(f"Ensemble utilisé comme parent par : {', '.join(child_set_names)}.")
+        relation_names = [s.name for s in self._structure_repository.list_sets() if set_name in s.dimension_set_names]
+        if relation_names:
+            raise ConflictError(f"Ensemble utilisé comme dimension par les ensembles multidimensionnels : {', '.join(relation_names)}.")
         parameter_names = [p.name for p in self._structure_repository.list_parameters() if set_name in p.dimension_set_names]
         output_names = [o.name for o in self._structure_repository.list_outputs() if set_name in o.dimension_set_names]
         if parameter_names or output_names:
@@ -251,6 +259,16 @@ class StructureUseCases:
                         f"Le sous-ensemble « {child_set.name} » contient encore {elements_now_missing[:5]} : "
                         "retirez-les d'abord du sous-ensemble."
                     )
+
+    def _prune_multidimensional_sets_using_removed_elements(self, set_name: str, removed_elements: set[str]) -> None:
+        """Retire des ensembles multidimensionnels les n-uplets qui citent un élément supprimé de `set_name`."""
+        for relation in self._structure_repository.list_sets():
+            positions = [i for i, name in enumerate(relation.dimension_set_names) if name == set_name]
+            if not positions:
+                continue
+            kept_tuples = tuple(m for m in relation.tuples if not any(m[position] in removed_elements for position in positions))
+            if len(kept_tuples) != len(relation.tuples):
+                self._structure_repository.save_set(replace(relation, tuples=kept_tuples))
 
     def _prune_parameter_values_using_removed_elements(
         self, set_name: str, removed_elements: set[str], all_sets_by_name: dict[str, SetDefinition]

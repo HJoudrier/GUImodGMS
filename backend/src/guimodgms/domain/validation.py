@@ -55,11 +55,17 @@ def validate_element_label(element: str) -> None:
 def validate_set_definition(
     candidate: SetDefinition, all_sets_by_name: Mapping[str, SetDefinition]
 ) -> None:
-    """Valide un ensemble : nom, éléments uniques et, pour un sous-ensemble, inclusion dans le parent.
+    """Valide un ensemble : nom, éléments uniques et, pour un sous-ensemble, inclusion dans le parent ;
+    pour un ensemble multidimensionnel, validité de ses ensembles de définition et de ses n-uplets.
 
     `all_sets_by_name` contient les ensembles déjà enregistrés (le candidat peut y figurer : il est ignoré).
     """
     validate_identifier(candidate.name, "ensemble")
+    if candidate.is_multidimensional:
+        _validate_multidimensional_set(candidate, all_sets_by_name)
+        return
+    if candidate.tuples:
+        raise ValidationFailure(f"L'ensemble « {candidate.name} » a des n-uplets mais aucune dimension.")
     for element in candidate.elements:
         validate_element_label(element)
     if len(set(candidate.elements)) != len(candidate.elements):
@@ -70,6 +76,8 @@ def validate_set_definition(
         parent_set = all_sets_by_name.get(candidate.parent_set_name)
         if parent_set is None:
             raise ValidationFailure(f"Ensemble parent « {candidate.parent_set_name} » introuvable.")
+        if parent_set.is_multidimensional:
+            raise ValidationFailure(f"« {parent_set.name} » est un ensemble multidimensionnel : il ne peut pas être un parent.")
         elements_missing_in_parent = [e for e in candidate.elements if e not in set(parent_set.elements)]
         if elements_missing_in_parent:
             raise ValidationFailure(
@@ -77,16 +85,46 @@ def validate_set_definition(
             )
 
 
+def _validate_multidimensional_set(candidate: SetDefinition, all_sets_by_name: Mapping[str, SetDefinition]) -> None:
+    """Règles d'un ensemble multidimensionnel : ≥ 2 dimensions à une dimension chacune, n-uplets valides et uniques."""
+    dimensions = candidate.dimension_set_names
+    if len(dimensions) < 2:
+        raise ValidationFailure(f"L'ensemble multidimensionnel « {candidate.name} » doit avoir au moins 2 dimensions.")
+    if candidate.elements or candidate.parent_set_name is not None or candidate.is_time_axis:
+        raise ValidationFailure(
+            f"L'ensemble multidimensionnel « {candidate.name} » n'a ni éléments simples, ni parent, ni axe de temps."
+        )
+    allowed_elements = []
+    for dimension_name in dimensions:
+        dimension_set = all_sets_by_name.get(dimension_name)
+        if dimension_set is None or dimension_name == candidate.name:
+            raise ValidationFailure(f"Ensemble « {dimension_name} » introuvable (dimension de « {candidate.name} »).")
+        if dimension_set.is_multidimensional:
+            raise ValidationFailure(f"« {dimension_name} » est un ensemble multidimensionnel : il ne peut pas servir de dimension.")
+        allowed_elements.append(set(dimension_set.elements))
+    if len(set(candidate.tuples)) != len(candidate.tuples):
+        raise ValidationFailure(f"L'ensemble « {candidate.name} » contient des n-uplets en double.")
+    for member in candidate.tuples:
+        if len(member) != len(dimensions):
+            raise ValidationFailure(f"N-uplet {list(member)} invalide : {len(dimensions)} élément(s) attendu(s).")
+        for element, dimension_name, allowed in zip(member, dimensions, allowed_elements):
+            if element not in allowed:
+                raise ValidationFailure(f"« {element} » n'appartient pas à l'ensemble « {dimension_name} » (n-uplet de « {candidate.name} »).")
+
+
 def sort_sets_parents_first(sets: Iterable[SetDefinition]) -> list[SetDefinition]:
-    """Trie les ensembles pour que chaque parent précède ses sous-ensembles (ordre requis par GAMS)."""
+    """Trie les ensembles pour que chacun suive ses dépendances : son parent (sous-ensemble) ou ses ensembles
+    de définition (ensemble multidimensionnel). C'est l'ordre requis par GAMS."""
     remaining = list(sets)
     sorted_sets: list[SetDefinition] = []
     declared_names: set[str] = set()
     while remaining:
         progress_made = False
         for set_definition in list(remaining):
-            parent_name = set_definition.parent_set_name
-            if parent_name is None or parent_name in declared_names:
+            dependencies = list(set_definition.dimension_set_names)
+            if set_definition.parent_set_name is not None:
+                dependencies.append(set_definition.parent_set_name)
+            if all(name in declared_names for name in dependencies):
                 sorted_sets.append(set_definition)
                 declared_names.add(set_definition.name)
                 remaining.remove(set_definition)
@@ -103,6 +141,8 @@ def validate_dimension_set_names(
     for set_name in dimension_set_names:
         if set_name not in all_sets_by_name:
             raise ValidationFailure(f"Ensemble « {set_name} » introuvable (dimension d'un paramètre ou d'une sortie).")
+        if all_sets_by_name[set_name].is_multidimensional:
+            raise ValidationFailure(f"« {set_name} » est un ensemble multidimensionnel : il ne peut pas servir de dimension.")
 
 
 def validate_parameter_definition(

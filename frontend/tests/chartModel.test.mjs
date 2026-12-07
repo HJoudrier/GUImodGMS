@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { buildChartModel, computeStatistics, isTimeAxisSet } from "../js/chartModel.js";
-import { generateSequence, parseElementList, parseLooseNumber, slugifyToIdentifier } from "../js/text.js";
+import { generateSequence, parseElementList, parseLooseNumber, parseTupleList, slugifyToIdentifier } from "../js/text.js";
 
 const makeSet = (name, elements, extra = {}) => ({ name, label: name, elements, parent_set_name: null, is_time_axis: false, description: "", ...extra });
 const sets = new Map([
@@ -54,6 +54,8 @@ describe("utilitaires de texte", () => {
     assert.equal(slugifyToIdentifier("3D"), "c_3d");
     assert.equal(slugifyToIdentifier("   "), "");
   });
+  it("découpe des n-uplets (séparateurs . , ; tabulation) sans doublons ni lignes vides", () =>
+    assert.deepEqual(parseTupleList("i1.j1\n\ni2, j2\ni1;j1\ni3\tj3"), [["i1", "j1"], ["i2", "j2"], ["i3", "j3"]]));
   it("découpe une liste d'éléments sans doublons", () => assert.deepEqual(parseElementList("a, b\nc;a"), ["a", "b", "c"]));
   it("génère des séquences complétées de zéros", () => assert.deepEqual(generateSequence("t", 1, 3, 2), ["t01", "t02", "t03"]));
   it("lit les nombres à virgule décimale et signale les invalides", () => {

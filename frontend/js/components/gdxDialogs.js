@@ -55,7 +55,7 @@ export function openGdxImportDialog() {
   let gdxBase64 = "";
   let fileName = "";
   let inspection = null;
-  const selectedSets = new Map(); // nom -> { isTimeAxis }
+  const selectedSets = new Map(); // nom -> { isTimeAxis, useUniverse, dimensionNames (ensemble multidimensionnel) }
   const selectedSymbols = new Map(); // nom -> { role, componentName, dimensionNames }
   const newComponents = []; // composants créés pour l'occasion : { name, label, parent_component_name }
   let defaultComponentName = "";
@@ -78,7 +78,9 @@ export function openGdxImportDialog() {
   };
 
   const buildSelection = () => ({
-    sets: [...selectedSets].map(([name, choice]) => ({ name, is_time_axis: choice.isTimeAxis })),
+    sets: [...selectedSets].map(([name, choice]) => ({
+      name, is_time_axis: choice.isTimeAxis, use_universe: choice.useUniverse, dimension_set_names: choice.dimensionNames ?? null,
+    })),
     symbols: [...selectedSymbols].map(([name, choice]) => ({
       name, role: choice.role, component_name: choice.componentName || null, dimension_set_names: choice.dimensionNames,
     })),
@@ -134,27 +136,51 @@ export function openGdxImportDialog() {
 
   const buildSetsSection = () => {
     const rows = inspection.sets.map((setInfo) => {
-      const timeAxisCheckbox = h("input", { type: "checkbox", disabled: true, "aria-label": `${setInfo.name} est un axe de temps`,
-        onChange: (event) => { selectedSets.get(setInfo.name).isTimeAxis = event.target.checked; schedulePreview(); } });
+      const isRelation = setInfo.dimension > 1;
+      const currentChoice = () => selectedSets.get(setInfo.name);
+      const timeAxisCheckbox = isRelation ? null : h("input", { type: "checkbox", disabled: true, "aria-label": `${setInfo.name} est un axe de temps`,
+        onChange: (event) => { currentChoice().isTimeAxis = event.target.checked; schedulePreview(); } });
+      const universeCheckbox = isRelation ? null : h("input", { type: "checkbox", disabled: true, "aria-label": `Définir ${setInfo.name} sur l'ensemble universel`,
+        onChange: (event) => { currentChoice().useUniverse = event.target.checked; schedulePreview(); } });
+      // Pour une relation : une case par dimension ; une saisie d'ensemble est proposée quand le domaine n'est pas typé (« * »).
+      const dimensionInputs = isRelation ? setInfo.domain_names.map((domainName, position) =>
+        domainName === "*"
+          ? h("input", { class: "input", list: "gdx-set-names", value: `${setInfo.name}_dim${position + 1}`, "aria-label": `Ensemble pour la dimension ${position + 1} de ${setInfo.name}`,
+              title: "Nom d'un ensemble existant, ou d'un nouvel ensemble créé à partir des éléments du fichier",
+              onInput: () => { if (currentChoice()) { currentChoice().dimensionNames[position] = dimensionInputs[position].value.trim(); schedulePreview(); } } })
+          : h("code", null, domainName)) : [];
       const checkbox = h("input", { type: "checkbox", "aria-label": `Importer l'ensemble ${setInfo.name}`, onChange: (event) => {
-        if (event.target.checked) selectedSets.set(setInfo.name, { isTimeAxis: timeAxisCheckbox.checked });
-        else selectedSets.delete(setInfo.name);
-        timeAxisCheckbox.disabled = !event.target.checked;
+        if (event.target.checked) {
+          selectedSets.set(setInfo.name, {
+            isTimeAxis: timeAxisCheckbox?.checked ?? false, useUniverse: universeCheckbox?.checked ?? false,
+            dimensionNames: isRelation ? dimensionInputs.map((input, position) => (input.tagName === "INPUT" ? input.value.trim() : setInfo.domain_names[position])) : null,
+          });
+        } else selectedSets.delete(setInfo.name);
+        if (timeAxisCheckbox) timeAxisCheckbox.disabled = !event.target.checked;
+        if (universeCheckbox) universeCheckbox.disabled = !event.target.checked;
         schedulePreview();
       } });
+      const domainCell = isRelation
+        ? h("div", { class: "gdx-dim-inputs" }, dimensionInputs)
+        : [setInfo.parent_name === "*" ? h("span", { class: "muted" }, "universel") : h("code", null, setInfo.parent_name),
+           setInfo.parent_problem ? h("div", { class: "numeric-warning tab-note", role: "note" }, `Repli sur l'ensemble universel : ${setInfo.parent_problem}.`) : null];
       return h("tr", null,
-        h("td", null, checkbox), h("td", null, h("code", null, setInfo.name)), h("td", { class: "wrap muted" }, setInfo.description),
-        h("td", null, setInfo.parent_name === "*" ? "—" : h("code", null, setInfo.parent_name)),
+        h("td", null, checkbox),
+        h("td", null, h("code", null, setInfo.name), isRelation ? [" ", h("span", { class: "badge info", title: "Ensemble multidimensionnel" }, `${setInfo.dimension}D`)] : null),
+        h("td", { class: "wrap muted" }, setInfo.description),
+        h("td", { class: "wrap" }, domainCell),
         h("td", { class: "number" }, String(setInfo.element_count)),
         h("td", null, setInfo.exists_in_study ? h("span", { class: "badge warning" }, "existe déjà") : null),
-        h("td", null, timeAxisCheckbox));
+        h("td", null, timeAxisCheckbox), h("td", null, universeCheckbox));
     });
     return h("section", { class: "gdx-section" },
       h("h3", null, `Ensembles (${inspection.sets.length})`),
-      h("p", { class: "muted tab-note" }, "Les ensembles dont dépendent les paramètres choisis sont ajoutés automatiquement ; cochez-les ici pour les importer seuls ou marquer un axe de temps."),
-      inspection.sets.length === 0 ? h("p", { class: "muted" }, "Aucun ensemble à une dimension dans ce fichier.")
+      h("p", { class: "muted tab-note" }, "Les ensembles dont dépendent les paramètres choisis sont ajoutés automatiquement ; cochez-les ici pour les importer seuls ou marquer un axe de temps. "
+        + "Un ensemble dont le domaine est introuvable, cyclique ou égal à lui-même est défini sur l'ensemble universel ; « Univers » force ce choix pour n'importe quel ensemble."),
+      inspection.sets.length === 0 ? h("p", { class: "muted" }, "Aucun ensemble dans ce fichier.")
         : h("div", { class: "table-wrap" }, h("table", { class: "data-table gdx-table" },
-          h("thead", null, h("tr", null, h("th", null, "Importer"), h("th", null, "Nom"), h("th", null, "Description"), h("th", null, "Parent"), h("th", { class: "number" }, "Éléments"), h("th", null, ""), h("th", null, "Axe de temps"))),
+          h("thead", null, h("tr", null, h("th", null, "Importer"), h("th", null, "Nom"), h("th", null, "Description"), h("th", null, "Parent / dimensions"),
+            h("th", { class: "number" }, "Éléments / n-uplets"), h("th", null, ""), h("th", null, "Axe de temps"), h("th", null, "Univers"))),
           h("tbody", null, rows))));
   };
 
@@ -264,7 +290,7 @@ export function openGdxImportDialog() {
       fileName = file.name;
       gdxBase64 = await encodeFileToBase64(file);
       inspection = await api.inspectGdx(gdxBase64);
-      const knownSets = h("datalist", { id: "gdx-set-names" }, state.study.sets.map((setDefinition) => h("option", { value: setDefinition.name })));
+      const knownSets = h("datalist", { id: "gdx-set-names" }, state.study.sets.filter((setDefinition) => !(setDefinition.dimension_set_names?.length > 0)).map((setDefinition) => h("option", { value: setDefinition.name })));
       content.replaceChildren(knownSets, buildSetsSection(), buildSymbolsSection(), buildNewComponentSection(), previewArea);
       renderPreview();
     } catch (error) {

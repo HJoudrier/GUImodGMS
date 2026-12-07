@@ -11,7 +11,9 @@ from conftest import ImmediateExecutor
 from guimodgms.adapters.inbound.http.app_factory import create_http_app
 from guimodgms.adapters.outbound.persistence.sqlite_repository import SqliteRepository
 from guimodgms.bootstrap import build_application_container
-from guimodgms.domain.entities import GdxContent, GdxDataSymbol, GdxSetSymbol, GdxUnsupportedSymbol, RunRecord, RunStatus
+from guimodgms.domain.entities import (
+    GdxContent, GdxDataSymbol, GdxRelationSymbol, GdxSetSymbol, GdxUnsupportedSymbol, RunRecord, RunStatus,
+)
 from guimodgms.domain.errors import ExternalToolUnavailableError
 
 
@@ -197,6 +199,86 @@ def test_selection_errors_are_reported_without_writing(client):
     assert client.get("/api/study").json()["parameters"] == [] and client.get("/api/runs").json() == []
 
 
+def cyclic_gdx() -> GdxContent:
+    """GDX aux domaines problématiques : lui-même, cycle a ↔ b, domaine par alias, domaine introuvable, relation."""
+    return GdxContent(
+        sets=[
+            GdxSetSymbol("self_ref", "Domaine lui-même", "self_ref", ("s1", "s2")),
+            GdxSetSymbol("a", "A", "b", ("x", "y")),
+            GdxSetSymbol("b", "B", "a", ("x", "y")),
+            GdxSetSymbol("via_alias", "Par alias", "alias_of_i", ("i1",)),
+            GdxSetSymbol("i", "I", "*", ("i1", "i2")),
+            GdxSetSymbol("j", "J", "*", ("j1", "j2")),
+            GdxSetSymbol("orphan", "Orphelin", "missing", ("o1",)),
+            GdxSetSymbol("child_of_a", "Fils de a", "a", ("x",)),
+        ],
+        relations=[GdxRelationSymbol("link", "Lien i-j", ("i", "j"), (("i1", "j1"), ("i2", "j2"))),
+                   GdxRelationSymbol("loose_map", "Libre", ("*", "*"), (("p", "q"),)),
+                   GdxRelationSymbol("under_alias", "Via alias", ("alias_of_i", "j"), (("i1", "j2"),))],
+        aliases={"alias_of_i": "i"},
+    )
+
+
+def test_sets_whose_domain_is_themselves_or_cyclic_fall_back_to_the_universe(client):
+    inspected = {s["name"]: s for s in client.post("/api/gdx/inspect", json={"gdx_base64": as_base64(cyclic_gdx())}).json()["sets"]}
+    assert "lui-même" in inspected["self_ref"]["parent_problem"] and "cycle" in inspected["a"]["parent_problem"]
+    assert "introuvable" in inspected["orphan"]["parent_problem"]
+    assert inspected["via_alias"]["parent_name"] == "i" and inspected["via_alias"]["parent_problem"] is None
+    assert inspected["child_of_a"]["parent_problem"] is None  # fils d'un membre du cycle : son parent reste utilisable
+    assert inspected["link"]["dimension"] == 2 and inspected["link"]["domain_names"] == ["i", "j"] and inspected["link"]["element_count"] == 2
+    assert inspected["under_alias"]["domain_names"] == ["i", "j"]
+
+    names = ["self_ref", "a", "b", "via_alias", "orphan", "child_of_a", "i"]
+    preview = post(client, "/api/gdx/import/preview", cyclic_gdx(), sets=[{"name": n} for n in names]).json()
+    assert preview["blocking_errors"] == []
+    assert post(client, "/api/gdx/import", cyclic_gdx(), sets=[{"name": n} for n in names]).status_code == 200
+    sets = {s["name"]: s for s in client.get("/api/study").json()["sets"]}
+    assert all(sets[n]["parent_set_name"] is None for n in ("self_ref", "a", "b", "orphan", "i"))
+    assert sets["via_alias"]["parent_set_name"] == "i" and sets["child_of_a"]["parent_set_name"] == "a"
+
+
+def test_user_can_force_a_set_onto_the_universe(client):
+    content = GdxContent(sets=[GdxSetSymbol("units", "", "*", ("B1", "B2")), GdxSetSymbol("bess", "", "units", ("B1",))])
+    preview = post(client, "/api/gdx/import/preview", content, sets=[{"name": "bess", "use_universe": True}]).json()
+    assert preview["blocking_errors"] == [] and [i["name"] for i in preview["items"]] == ["bess"]  # « units » n'est plus requis
+    assert "universel" in preview["items"][0]["detail"]
+    assert post(client, "/api/gdx/import", content, sets=[{"name": "bess", "use_universe": True}]).status_code == 200
+    assert client.get("/api/study").json()["sets"][0]["parent_set_name"] is None
+
+
+def test_multidimensional_sets_are_imported_with_their_dimensions(client):
+    chosen = dict(sets=[{"name": "link"}, {"name": "under_alias"}, {"name": "loose_map", "dimension_set_names": ["p_set", "q_set"]}])
+    preview = post(client, "/api/gdx/import/preview", cyclic_gdx(), **chosen).json()
+    assert preview["blocking_errors"] == []
+    by_name = {i["name"]: i for i in preview["items"]}
+    assert "n-uplet" in by_name["link"]["detail"] and "requis par" in by_name["i"]["detail"] and "déduit" in by_name["p_set"]["detail"]
+    assert post(client, "/api/gdx/import", cyclic_gdx(), **chosen).status_code == 200
+    sets = {s["name"]: s for s in client.get("/api/study").json()["sets"]}
+    assert sets["link"]["dimension_set_names"] == ["i", "j"] and sets["link"]["tuples"] == [["i1", "j1"], ["i2", "j2"]]
+    assert sets["under_alias"]["dimension_set_names"] == ["i", "j"]
+    assert sets["loose_map"]["dimension_set_names"] == ["p_set", "q_set"] and sets["p_set"]["elements"] == ["p"]
+    # Réimport : rien à changer
+    again = post(client, "/api/gdx/import/preview", cyclic_gdx(), **chosen).json()
+    assert {i["status"] for i in again["items"]} == {"identical"}
+
+
+def test_a_multidimensional_set_cannot_be_used_as_a_symbol_dimension(client):
+    content = cyclic_gdx()
+    content.data_symbols.append(GdxDataSymbol("bad", "parameter", "", ("link",), {("i1",): 1.0}))
+    preview = post(client, "/api/gdx/import/preview", content, symbols=[{"name": "bad"}]).json()
+    assert any("multidimensionnel" in e for e in preview["blocking_errors"])
+
+
+def test_relations_are_exported_and_survive_a_round_trip(client, gateway):
+    client.post("/api/sets", json={"name": "i", "label": "I", "elements": ["i1", "i2"]})
+    client.post("/api/sets", json={"name": "j", "label": "J", "elements": ["j1"]})
+    client.post("/api/sets", json={"name": "link", "label": "Lien", "dimension_set_names": ["i", "j"], "tuples": [["i1", "j1"]]})
+    assert client.get("/api/gdx/export").status_code == 200
+    exported = gateway.last_written
+    assert [r.name for r in exported.relations] == ["link"] and exported.relations[0].tuples == (("i1", "j1"),)
+    assert [s.name for s in exported.sets] == ["i", "j"]
+
+
 def test_existing_names_follow_the_keep_or_overwrite_policy(client):
     client.post("/api/sets", json={"name": "t", "label": "Temps", "elements": ["t1", "t2"]})
     client.post("/api/sets", json={"name": "units", "label": "Unités", "elements": ["B1", "B2", "G1"]})
@@ -267,3 +349,42 @@ def test_real_gdx_round_trip_through_the_api(tmp_path):
     assert target.get("/api/parameters/pmax/values").json()["entries"] == [{"index": ["B1"], "value": 40.5}]
     assert target.get("/api/parameters/eff/values").json()["entries"] == [{"index": [], "value": 0.9}]
     assert next(s for s in target.get("/api/study").json()["sets"] if s["name"] == "units")["label"] == "Unités é"
+
+
+def test_real_gdx_with_alias_and_multidimensional_sets(tmp_path):
+    """Un vrai GDX : ensemble défini sur un alias, relations (typées ou non) importées via l'API."""
+    pytest.importorskip("gams.transfer")
+    import gams.transfer as gams_transfer
+    from guimodgms.adapters.outbound.gdx.gams_transfer_gdx_gateway import GamsTransferGdxGateway
+    from guimodgms.domain.errors import ExternalToolUnavailableError as Unavailable
+
+    real_gateway = GamsTransferGdxGateway()
+    try:
+        container = real_gateway._new_container(gams_transfer)
+    except Unavailable:
+        pytest.skip("aucun dossier système GAMS utilisable")
+    i = gams_transfer.Set(container, "i", records=["i1", "i2"])
+    j = gams_transfer.Set(container, "j", records=["j1", "j2"])
+    alias_of_i = gams_transfer.Alias(container, "ai", i)
+    gams_transfer.Set(container, "map", domain=[i, j], records=[("i1", "j1"), ("i2", "j2")], description="Carte")
+    gams_transfer.Set(container, "map2", domain=[alias_of_i, j], records=[("i1", "j2")])
+    gams_transfer.Set(container, "sub", domain=[alias_of_i], records=["i1"])
+    gams_transfer.Set(container, "loose", domain=["*", "*"], records=[("p", "q")])
+    gdx_path = tmp_path / "source.gdx"
+    container.write(str(gdx_path))
+    encoded = base64.b64encode(gdx_path.read_bytes()).decode()
+
+    client = make_client(tmp_path / "app", real_gateway)
+    inspection = {s["name"]: s for s in client.post("/api/gdx/inspect", json={"gdx_base64": encoded}).json()["sets"]}
+    assert inspection["map"]["dimension"] == 2 and inspection["map2"]["domain_names"] == ["i", "j"]
+    assert inspection["sub"]["parent_name"] == "i" and inspection["sub"]["parent_problem"] is None
+    body = {"gdx_base64": encoded, "file_name": "s.gdx", "selection": selection(
+        sets=[{"name": "map"}, {"name": "map2"}, {"name": "sub"}, {"name": "loose", "dimension_set_names": ["p_set", "q_set"]}])}
+    assert client.post("/api/gdx/import", json=body).status_code == 200
+    sets = {s["name"]: s for s in client.get("/api/study").json()["sets"]}
+    assert sets["map"]["tuples"] == [["i1", "j1"], ["i2", "j2"]] and sets["map2"]["dimension_set_names"] == ["i", "j"]
+    assert sets["sub"]["parent_set_name"] == "i" and sets["loose"]["dimension_set_names"] == ["p_set", "q_set"]
+    # Et la relation ressort dans un GDX
+    exported = client.get("/api/gdx/export").content
+    reread = real_gateway.read(exported)
+    assert {r.name for r in reread.relations} == {"map", "map2", "loose"}

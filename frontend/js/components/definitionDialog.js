@@ -16,7 +16,9 @@ export function openDefinitionDialog({ kind, existing, defaultComponentName = nu
   const isEdit = existing !== undefined;
   const isParameter = kind === "parameter";
   const noun = isParameter ? "paramètre" : "sortie";
-  const { sets, components } = state.study;
+  const { components } = state.study;
+  /** Seuls les ensembles simples peuvent servir de dimension (pas les relations multidimensionnelles). */
+  const sets = state.study.sets.filter((s) => !(s.dimension_set_names?.length > 0));
   const errorBox = createErrorBox();
   let dimensionSetNames = [...(existing?.dimension_set_names ?? [])];
 

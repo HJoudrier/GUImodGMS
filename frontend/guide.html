@@ -214,7 +214,7 @@ py -m guimodgms.main</code></pre>
 
             <h3 id="concepts">Concepts</h3>
             <ul>
-              <li><strong>Ensemble</strong> : liste d'éléments (pas de temps, unités, scénarios…). Un <em>sous-ensemble</em> a un ensemble parent et ne contient que des éléments du parent. Un ensemble marqué <em>axe de temps</em> fait tracer les séries en courbes.</li>
+              <li><strong>Ensemble</strong> : liste d'éléments (pas de temps, unités, scénarios…). Un <em>sous-ensemble</em> a un ensemble parent et ne contient que des éléments du parent. Un ensemble marqué <em>axe de temps</em> fait tracer les séries en courbes. Sans parent, un ensemble est défini sur l'<em>ensemble universel</em>. Un <em>ensemble multidimensionnel</em> (ex. <code>map(i,j)</code>) est une liste de n-uplets d'éléments de plusieurs ensembles ; il ne sert pas de dimension aux paramètres.</li>
               <li><strong>Paramètre</strong> : donnée d'entrée du modèle, avec unité et valeur par défaut éventuelle. Il est défini sur 0 ensemble (<em>scalaire</em>), 1 ensemble (une valeur par élément, ou une série temporelle si c'est un axe de temps) ou plusieurs ensembles (tableau).</li>
               <li><strong>Composant</strong> : simple regroupement de paramètres et de sorties qui agissent sur un même périmètre (une batterie, le réseau…). Un composant peut avoir des <strong>sous-composants</strong> (facultatif) : par exemple « Batteries » dans « Stockage ».</li>
               <li><strong>Sortie</strong> : résultat que l'on relit après un calcul (paramètre ou variable GAMS), rattaché à un composant.</li>
@@ -255,7 +255,7 @@ execute_unload "%interface_results%", sortie_1, sortie_2;</code></pre>
             <ul>
               <li><strong>Composant XML</strong> : page du composant → « Exporter (XML) » (avec ou sans valeurs, sous-composants inclus) ; vue d'ensemble → « Importer un composant (XML) ». L'aperçu indique pour chaque élément s'il est nouveau, identique, différent ou en conflit ; en cas de différence, choisissez « conserver l'existant » ou « remplacer ». Tout est vérifié avant la première écriture.</li>
               <li><strong>GDX, produire</strong> : vue d'ensemble → « Exporter en GDX » : tous les ensembles et paramètres, plus les sorties d'un calcul au choix (écrites comme variables).</li>
-              <li><strong>GDX, lire</strong> : « Importer un GDX » liste le contenu du fichier ; vous cochez les ensembles, paramètres et variables voulus, choisissez leur rôle (entrée ou sortie) et leur composant d'accueil (existant ou à créer, sous-composant possible), puis un aperçu valide avant l'import. Les variables importées comme sorties gardent leurs valeurs dans un calcul « Import GDX ». Non importés : équations, ensembles multidimensionnels, alias.</li>
+              <li><strong>GDX, lire</strong> : « Importer un GDX » liste le contenu du fichier ; vous cochez les ensembles, paramètres et variables voulus, choisissez leur rôle (entrée ou sortie) et leur composant d'accueil (existant ou à créer, sous-composant possible), puis un aperçu valide avant l'import. Les variables importées comme sorties gardent leurs valeurs dans un calcul « Import GDX ». Un ensemble dont le domaine dans le fichier est lui-même, cyclique ou introuvable est défini sur l'ensemble universel (la case « Univers » force ce choix). Les ensembles multidimensionnels sont importés avec leurs n-uplets. Non importés : équations, ensembles sans dimension.</li>
             </ul>
 
             <h3 id="donnees">Données et sauvegarde</h3>

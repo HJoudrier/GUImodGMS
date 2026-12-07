@@ -46,9 +46,13 @@ class GamsIncludeFileRenderer:
 
     @staticmethod
     def _render_set(set_definition: SetDefinition) -> list[str]:
-        """Déclare un ensemble ou un sous-ensemble avec ses éléments."""
-        domain_text = f"({set_definition.parent_set_name})" if set_definition.parent_set_name else ""
-        element_lines = [f"  {quote_gams_text(element)}" for element in set_definition.elements]
+        """Déclare un ensemble, un sous-ensemble ou un ensemble multidimensionnel avec ses éléments / n-uplets."""
+        if set_definition.is_multidimensional:
+            domain_text = f"({','.join(set_definition.dimension_set_names)})"
+            element_lines = ["  " + ".".join(quote_gams_text(element) for element in member) for member in set_definition.tuples]
+        else:
+            domain_text = f"({set_definition.parent_set_name})" if set_definition.parent_set_name else ""
+            element_lines = [f"  {quote_gams_text(element)}" for element in set_definition.elements]
         return [
             f"Set {set_definition.name}{domain_text} {quote_gams_text(set_definition.label)} /",
             *element_lines,

@@ -26,7 +26,8 @@ from guimodgms.domain.entities import (
 DATABASE_SCHEMA = """
 CREATE TABLE IF NOT EXISTS sets (
     name TEXT PRIMARY KEY, label TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
-    parent_set_name TEXT, is_time_axis INTEGER NOT NULL DEFAULT 0, elements_json TEXT NOT NULL
+    parent_set_name TEXT, is_time_axis INTEGER NOT NULL DEFAULT 0, elements_json TEXT NOT NULL,
+    dimension_set_names_json TEXT NOT NULL DEFAULT '[]', tuples_json TEXT NOT NULL DEFAULT '[]'
 );
 CREATE TABLE IF NOT EXISTS components (
     name TEXT PRIMARY KEY, label TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', color TEXT NOT NULL,
@@ -76,6 +77,10 @@ class SqliteRepository:
             connection.executescript(DATABASE_SCHEMA)
             # Migration : les bases créées avant les sous-composants n'ont pas la colonne du composant parent.
             component_columns = {row["name"] for row in connection.execute("PRAGMA table_info(components)")}
+            set_columns = {row["name"] for row in connection.execute("PRAGMA table_info(sets)")}
+            for column_name in ("dimension_set_names_json", "tuples_json"):  # ensembles multidimensionnels
+                if column_name not in set_columns:
+                    connection.execute(f"ALTER TABLE sets ADD COLUMN {column_name} TEXT NOT NULL DEFAULT '[]'")
             if "parent_component_name" not in component_columns:
                 connection.execute("ALTER TABLE components ADD COLUMN parent_component_name TEXT")
 
@@ -105,6 +110,8 @@ class SqliteRepository:
             name=row["name"], label=row["label"], description=row["description"],
             parent_set_name=row["parent_set_name"], is_time_axis=bool(row["is_time_axis"]),
             elements=tuple(json.loads(row["elements_json"])),
+            dimension_set_names=tuple(json.loads(row["dimension_set_names_json"])),
+            tuples=tuple(tuple(member) for member in json.loads(row["tuples_json"])),
         )
 
     def list_sets(self) -> list[SetDefinition]:
@@ -116,14 +123,17 @@ class SqliteRepository:
 
     def save_set(self, set_definition: SetDefinition) -> None:
         self._execute(
-            """INSERT INTO sets (name, label, description, parent_set_name, is_time_axis, elements_json)
-               VALUES (?, ?, ?, ?, ?, ?)
+            """INSERT INTO sets (name, label, description, parent_set_name, is_time_axis, elements_json,
+                                 dimension_set_names_json, tuples_json)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT(name) DO UPDATE SET label=excluded.label, description=excluded.description,
                parent_set_name=excluded.parent_set_name, is_time_axis=excluded.is_time_axis,
-               elements_json=excluded.elements_json""",
+               elements_json=excluded.elements_json, dimension_set_names_json=excluded.dimension_set_names_json,
+               tuples_json=excluded.tuples_json""",
             (set_definition.name, set_definition.label, set_definition.description,
              set_definition.parent_set_name, int(set_definition.is_time_axis),
-             json.dumps(list(set_definition.elements))),
+             json.dumps(list(set_definition.elements)), json.dumps(list(set_definition.dimension_set_names)),
+             json.dumps([list(member) for member in set_definition.tuples])),
         )
 
     def delete_set(self, set_name: str) -> None:

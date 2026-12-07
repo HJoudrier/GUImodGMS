@@ -91,3 +91,14 @@ def test_runner_reports_missing_model_missing_results_and_gams_failure(tmp_path)
         GamsCommandLineRunner(GamsIncludeFileRenderer(), make_fake_launcher(False)).run(build_snapshot(), settings, tmp_path)
     with pytest.raises(OptimizationFailedError, match="code 2"):
         GamsCommandLineRunner(GamsIncludeFileRenderer(), make_fake_launcher(True, 2)).run(build_snapshot(), settings, tmp_path)
+
+
+def test_renderer_writes_multidimensional_sets_after_their_dimension_sets():
+    snapshot = StudySnapshot(sets=[
+        SetDefinition("link", "Lien", (), dimension_set_names=("units", "t"), tuples=(("b1", "t1"), ("b2", "t2"))),
+        SetDefinition("t", "Temps", ("t1", "t2")),
+        SetDefinition("units", "Unités", ("b1", "b2")),
+    ])
+    text = GamsIncludeFileRenderer().render(snapshot)
+    assert text.index("Set units") < text.index("Set link(units,t)") and text.index("Set t ") < text.index("Set link(units,t)")
+    assert "'b1'.'t1'" in text.replace(" ", "") or "b1.t1" in text.replace("'", "").replace(" ", "")

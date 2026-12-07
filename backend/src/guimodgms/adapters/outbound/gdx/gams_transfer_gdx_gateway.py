@@ -14,7 +14,7 @@ import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
-from guimodgms.domain.entities import GdxContent, GdxDataSymbol, GdxSetSymbol, GdxUnsupportedSymbol
+from guimodgms.domain.entities import GdxContent, GdxDataSymbol, GdxRelationSymbol, GdxSetSymbol, GdxUnsupportedSymbol
 from guimodgms.domain.errors import ExternalToolUnavailableError, ValidationFailure
 
 UNIVERSE = "*"
@@ -87,6 +87,8 @@ class GamsTransferGdxGateway:
                 try:
                     if kind == "Set":
                         self._read_set(name, symbol, content)
+                    elif kind in ("Alias", "UniverseAlias"):
+                        content.aliases[name] = self._alias_target(symbol, kind)
                     elif kind in ("Parameter", "Variable"):
                         content.data_symbols.append(self._read_data_symbol(name, symbol, kind))
                     else:
@@ -100,8 +102,6 @@ class GamsTransferGdxGateway:
         """Message expliquant pourquoi un type de symbole GDX n'est pas importé."""
         return {
             "Equation": "les équations ne sont pas importées",
-            "Alias": "un alias n'est pas un symbole à part entière",
-            "UniverseAlias": "un alias n'est pas un symbole à part entière",
         }.get(kind, f"type « {kind} » non pris en charge")
 
     @staticmethod
@@ -109,10 +109,24 @@ class GamsTransferGdxGateway:
         """Texte explicatif du symbole (vide si absent)."""
         return str(getattr(symbol, "description", "") or "")
 
+    @staticmethod
+    def _alias_target(symbol, kind: str) -> str:
+        """Nom de l'ensemble désigné par un alias (« * » pour l'alias de l'univers)."""
+        if kind == "UniverseAlias":
+            return UNIVERSE
+        return str(getattr(symbol.alias_with, "name", UNIVERSE))
+
     def _read_set(self, name: str, symbol, content: GdxContent) -> None:
-        """Ajoute un ensemble 1-D ; les ensembles de dimension ≠ 1 sont non pris en charge."""
-        if symbol.dimension != 1:
-            content.unsupported.append(GdxUnsupportedSymbol(name, "set", f"ensemble de dimension {symbol.dimension} non pris en charge"))
+        """Ajoute un ensemble 1-D, ou un ensemble multidimensionnel ; un ensemble sans dimension n'est pas pris en charge."""
+        if symbol.dimension == 0:
+            content.unsupported.append(GdxUnsupportedSymbol(name, "set", "ensemble sans dimension (scalaire) non pris en charge"))
+            return
+        if symbol.dimension > 1:
+            records = symbol.records
+            members = () if records is None else tuple(
+                tuple(str(cell) for cell in row) for row in records.iloc[:, : symbol.dimension].itertuples(index=False, name=None)
+            )
+            content.relations.append(GdxRelationSymbol(name, self._description(symbol), tuple(symbol.domain_names), members))
             return
         records = symbol.records
         elements = () if records is None else tuple(str(element) for element in records.iloc[:, 0])
@@ -146,6 +160,11 @@ class GamsTransferGdxGateway:
             sets_by_name[set_symbol.name] = container.addSet(
                 set_symbol.name, domain=[parent if parent is not None else UNIVERSE],
                 records=list(set_symbol.elements) or None, description=set_symbol.description[:MAX_DESCRIPTION_LENGTH],
+            )
+        for relation in content.relations:
+            container.addSet(
+                relation.name, domain=[sets_by_name.get(name, UNIVERSE) for name in relation.domain_names],
+                records=list(relation.tuples) or None, description=relation.description[:MAX_DESCRIPTION_LENGTH],
             )
         for data_symbol in content.data_symbols:
             domain = [sets_by_name.get(name, UNIVERSE) for name in data_symbol.domain_names]

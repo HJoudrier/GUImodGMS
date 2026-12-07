@@ -22,6 +22,9 @@ class SetDefinition:
 
     - `parent_set_name` non vide : l'ensemble est un sous-ensemble de cet ensemble parent.
     - `is_time_axis` : cet ensemble sert d'axe des abscisses pour les séries temporelles.
+    - `dimension_set_names` non vide (au moins 2) : ensemble MULTIDIMENSIONNEL (relation, ex. `map(i,j)`).
+      Ses membres sont alors des n-uplets dans `tuples` (un élément par ensemble de définition) et `elements` reste vide.
+      Un tel ensemble ne peut ni avoir de parent, ni être axe de temps, ni servir de dimension à un paramètre.
     """
 
     name: str
@@ -30,6 +33,13 @@ class SetDefinition:
     parent_set_name: str | None = None
     is_time_axis: bool = False
     description: str = ""
+    dimension_set_names: tuple[str, ...] = ()
+    tuples: tuple[tuple[str, ...], ...] = ()
+
+    @property
+    def is_multidimensional(self) -> bool:
+        """Vrai pour une relation définie sur plusieurs ensembles."""
+        return len(self.dimension_set_names) > 0
 
 
 @dataclass(frozen=True)
@@ -162,6 +172,16 @@ class GdxSetSymbol:
 
 
 @dataclass(frozen=True)
+class GdxRelationSymbol:
+    """Ensemble multidimensionnel (ex. `map(i,j)`) lu dans / écrit vers un fichier GDX."""
+
+    name: str
+    description: str
+    domain_names: tuple[str, ...]  # un nom d'ensemble par dimension, ou « * » si le domaine n'est pas typé
+    tuples: tuple[tuple[str, ...], ...]
+
+
+@dataclass(frozen=True)
 class GdxDataSymbol:
     """Paramètre, ou variable (valeur « level » seulement), lu dans / écrit vers un fichier GDX."""
 
@@ -186,5 +206,8 @@ class GdxContent:
     """Contenu utile d'un fichier GDX."""
 
     sets: list[GdxSetSymbol] = field(default_factory=list)
+    relations: list[GdxRelationSymbol] = field(default_factory=list)
     data_symbols: list[GdxDataSymbol] = field(default_factory=list)
+    # Alias GAMS (nom -> ensemble visé, ou « * ») : un domaine qui cite un alias désigne en fait l'ensemble visé.
+    aliases: dict[str, str] = field(default_factory=dict)
     unsupported: list[GdxUnsupportedSymbol] = field(default_factory=list)

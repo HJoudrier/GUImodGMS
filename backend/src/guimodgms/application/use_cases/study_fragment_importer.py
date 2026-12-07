@@ -301,19 +301,36 @@ class StudyFragmentImporter:
             elif name not in existing_sets:
                 plan.set_actions.append(("create", set_definition))
                 effective_sets[name] = set_definition
-                plan.items.append(ImportPreviewItem("set", name, set_definition.label, ItemStatus.NEW,
-                                                    f"{len(set_definition.elements)} élément(s)"))
+                member_text = (f"{len(set_definition.tuples)} n-uplet(s) sur {' × '.join(set_definition.dimension_set_names)}"
+                               if set_definition.is_multidimensional else f"{len(set_definition.elements)} élément(s)")
+                plan.items.append(ImportPreviewItem("set", name, set_definition.label, ItemStatus.NEW, member_text))
             elif existing_sets[name] == set_definition:
                 plan.items.append(ImportPreviewItem("set", name, set_definition.label, ItemStatus.IDENTICAL))
                 plan.unchanged.append(ItemReference("set", name))
             else:
                 plan.items.append(ImportPreviewItem("set", name, set_definition.label, ItemStatus.DIFFERENT,
                                                     self._describe_set_difference(existing_sets[name], set_definition)))
-                if overwrite:
+                if not overwrite:
+                    plan.unchanged.append(ItemReference("set", name))
+                elif existing_sets[name].is_multidimensional != set_definition.is_multidimensional:
+                    plan.errors.append(
+                        f"L'ensemble « {name} » existe avec une autre nature (simple / multidimensionnel) : "
+                        "supprimez-le dans l'étude pour pouvoir le remplacer."
+                    )
+                else:
                     plan.set_actions.append(("update", set_definition))
                     effective_sets[name] = set_definition
-                else:
-                    plan.unchanged.append(ItemReference("set", name))
+        # Retirer des éléments d'un ensemble supprime, à l'application, les n-uplets des ensembles multidimensionnels
+        # de l'étude qui les citent : on simule ce nettoyage avant de valider l'état final.
+        fragment_set_names = {s.name for s in fragment.sets}
+        for name, definition in list(effective_sets.items()):
+            if definition.is_multidimensional and name not in fragment_set_names:
+                kept_tuples = tuple(
+                    member for member in definition.tuples
+                    if all(element in effective_sets[dimension].elements for element, dimension in zip(member, definition.dimension_set_names) if dimension in effective_sets)
+                )
+                if kept_tuples != definition.tuples:
+                    effective_sets[name] = replace(definition, tuples=kept_tuples)
         for set_definition in effective_sets.values():
             try:
                 validate_set_definition(set_definition, effective_sets)
@@ -442,22 +459,40 @@ class StudyFragmentImporter:
 
     @staticmethod
     def _sort_sets_parents_first_safe(sets: list[SetDefinition], plan: ImportPlan) -> list[SetDefinition]:
-        """Tri parents-d'abord. Les parents absents du fragment sont supposés exister dans l'étude (vérifié plus loin).
+        """Tri « dépendances d'abord » (parent d'un sous-ensemble, dimensions d'un ensemble multidimensionnel).
+        Une dépendance absente du fragment est supposée exister dans l'étude (vérifié plus loin).
         Un cycle est signalé dans le plan plutôt que levé."""
-        file_names = {s.name for s in sets}
-        detached = [replace(s, parent_set_name=s.parent_set_name if s.parent_set_name in file_names else None) for s in sets]
-        try:
-            order = [s.name for s in sort_sets_parents_first(detached)]
-        except ValidationFailure as error:
-            plan.errors.append(str(error))
-            return list(sets)
-        by_name = {s.name: s for s in sets}
-        return [by_name[name] for name in order]
+        names_in_fragment = {s.name for s in sets}
+
+        def dependencies(set_definition: SetDefinition) -> list[str]:
+            """Ensembles du fragment qui doivent être écrits avant celui-ci."""
+            wanted = list(set_definition.dimension_set_names)
+            if set_definition.parent_set_name is not None:
+                wanted.append(set_definition.parent_set_name)
+            return [name for name in wanted if name in names_in_fragment]
+
+        remaining, ordered, placed = list(sets), [], set()
+        while remaining:
+            ready = [s for s in remaining if all(name in placed for name in dependencies(s))]
+            if not ready:
+                plan.errors.append("Cycle détecté dans la hiérarchie des ensembles.")
+                return ordered + remaining
+            for set_definition in ready:
+                ordered.append(set_definition)
+                placed.add(set_definition.name)
+                remaining.remove(set_definition)
+        return ordered
 
     @staticmethod
     def _describe_set_difference(existing: SetDefinition, incoming: SetDefinition) -> str:
         """Résumé lisible de ce qui change entre deux versions d'un ensemble."""
         parts = []
+        if existing.dimension_set_names != incoming.dimension_set_names:
+            parts.append("dimensions")
+        if existing.tuples != incoming.tuples:
+            added = len(set(incoming.tuples) - set(existing.tuples))
+            removed = len(set(existing.tuples) - set(incoming.tuples))
+            parts.append(f"n-uplets : +{added} / −{removed}" if (added or removed) else "ordre des n-uplets")
         if existing.elements != incoming.elements:
             added = len(set(incoming.elements) - set(existing.elements))
             removed = len(set(existing.elements) - set(incoming.elements))

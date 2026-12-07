@@ -113,7 +113,9 @@ Elle ne demande pas de licence GAMS, seulement un dossier système GAMS (celui d
   - Un paramètre dont un domaine n'est pas typé (`*`) demande l'ensemble à utiliser : un ensemble existant, ou un nouveau nom (créé à partir des éléments du fichier).
   - Une variable importée comme « sortie » garde ses valeurs dans un calcul « Import GDX » (page Calculs).
   - Même politique de conflit que pour le XML : « conserver l'existant » (défaut) ou « remplacer ».
-  - Non importés (listés avec la raison) : équations, ensembles multidimensionnels, alias. Les valeurs spéciales (`inf`, `NaN`) sont refusées ; les éléments d'ensemble contenant `.` `,` `/` ou des guillemets aussi.
+  - **Ensemble universel** : un ensemble sans parent est défini sur l'univers (`*` en GAMS). Si le domaine déclaré dans le fichier est l'ensemble lui-même, fait partie d'un cycle, ou est introuvable, l'ensemble est automatiquement défini sur l'univers (signalé dans la liste et l'aperçu) ; la colonne « Univers » permet aussi de le forcer pour n'importe quel ensemble. Les domaines déclarés par un alias (`alias(i,ai)`) sont ramenés à l'ensemble visé.
+  - **Ensembles multidimensionnels** (ex. `Set map(i,j)`) : importés comme des ensembles à plusieurs dimensions (liste de n-uplets) ; chaque dimension doit être un ensemble simple (existant, du fichier, ou déduit des éléments pour un domaine `*`). Ils se créent aussi à la main (« Nouvel ensemble » → type multidimensionnel) et s'exportent en GDX. Ils ne peuvent pas servir de dimension à un paramètre ni de parent ; ils ne sont pas inclus dans l'export XML d'un composant.
+  - Non importés (listés avec la raison) : équations, ensembles sans dimension. Les valeurs spéciales (`inf`, `NaN`) sont refusées ; les éléments d'ensemble contenant `.` `,` `/` ou des guillemets aussi.
 - API : `GET /api/gdx/export?run_id=`, `POST /api/gdx/inspect`, `POST /api/gdx/import/preview`, `POST /api/gdx/import` (fichier en base64 dans `gdx_base64`).
 
 ## Architecture hexagonale (backend)

@@ -17,6 +17,21 @@ export function parseElementList(text) {
   return Array.from(new Set(items));
 }
 
+/** Découpe un texte « un n-uplet par ligne » (éléments séparés par « . », virgule, point-virgule ou tabulation, comme `i1.j1`
+ * en GAMS) en n-uplets uniques. Les lignes vides sont ignorées. */
+export function parseTupleList(text) {
+  const seen = new Set();
+  const tuples = [];
+  for (const line of text.split("\n")) {
+    const members = line.split(/[.,;\t]+/).map((item) => item.trim()).filter((item) => item !== "");
+    const key = members.join("\u0000");
+    if (members.length === 0 || seen.has(key)) continue;
+    seen.add(key);
+    tuples.push(members);
+  }
+  return tuples;
+}
+
 /** Génère une séquence « prefixe01 … prefixeN ». */
 export function generateSequence(prefix, firstNumber, count, padWidth) {
   return Array.from({ length: count }, (_, i) => `${prefix}${String(firstNumber + i).padStart(padWidth, "0")}`);
