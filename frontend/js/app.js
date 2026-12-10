@@ -5,10 +5,12 @@ import { showBackendOffline } from "./components/backendOffline.js";
 import { createLayout } from "./components/layout.js";
 import { emptyState, errorBanner } from "./components/ui.js";
 import { h } from "./dom.js";
+import { mountComparePage } from "./pages/comparePage.js";
 import { mountComponentPage } from "./pages/componentPage.js";
 import { mountOverviewPage } from "./pages/overviewPage.js";
 import { mountRunDetailPage } from "./pages/runDetailPage.js";
 import { mountRunsPage } from "./pages/runsPage.js";
+import { mountScenariosPage } from "./pages/scenariosPage.js";
 import { mountSetsPage } from "./pages/setsPage.js";
 import { addRoute, renderCurrentRoute, setOutlet, startRouter } from "./router.js";
 import { loadStudy, reloadStudyAndRefreshViews, state } from "./state.js";
@@ -44,6 +46,8 @@ async function start() {
   addRoute("/", mountOverviewPage);
   addRoute("/sets", mountSetsPage);
   addRoute("/components/:componentName", mountComponentPage);
+  addRoute("/scenarios", mountScenariosPage);
+  addRoute("/compare", mountComparePage);
   addRoute("/runs", mountRunsPage);
   addRoute("/runs/:runId", mountRunDetailPage);
 

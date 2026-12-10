@@ -81,7 +81,7 @@ async function createRunSettingsSection() {
 
 
 /** Ligne d'historique : nom (lien), statut, mode, dates et actions. `onDeleted` recharge la liste après suppression. */
-function buildHistoryRow(run, onDeleted) {
+function buildHistoryRow(run, onDeleted, selection) {
   const deleteButton = h("button", { type: "button", class: "icon-button small", "aria-label": `Supprimer ${run.label}` }, icon("trash", 16));
   deleteButton.addEventListener("click", () =>
     confirmDialog({
@@ -90,9 +90,13 @@ function buildHistoryRow(run, onDeleted) {
       onConfirm: async () => { await api.deleteRun(run.run_id); await onDeleted(); },
     }));
   const viewLink = h("a", { class: "icon-button small", href: `/runs/${run.run_id}`, "aria-label": `Voir ${run.label}` }, icon("eye", 16));
+  const selectBox = h("input", { type: "checkbox", "aria-label": `Sélectionner ${run.label} pour la comparaison`, disabled: run.status !== "succeeded", checked: selection.ids.has(run.run_id) });
+  selectBox.addEventListener("change", () => { if (selectBox.checked) selection.ids.add(run.run_id); else selection.ids.delete(run.run_id); selection.onChange(); });
   return h("tr", null,
+    h("td", null, selectBox),
     h("th", { scope: "row" }, h("a", { href: `/runs/${run.run_id}` }, run.label)),
     h("td", null, runStatusBadge(run.status)),
+    h("td", null, run.scenario_label ? h("span", { class: "badge", title: "Scénario utilisé pour ce calcul" }, icon("bookmark", 12), " ", run.scenario_label) : h("span", { class: "muted" }, "valeurs actuelles")),
     h("td", { class: "mono" }, run.runner_kind),
     h("td", null, formatDateTime(run.created_at)),
     h("td", null, formatDateTime(run.finished_at)),
@@ -100,13 +104,14 @@ function buildHistoryRow(run, onDeleted) {
 }
 
 /** Tableau de l'historique des calculs. */
-function buildHistoryTable(runs, onDeleted) {
-  const headers = ["Nom", "Statut", "Mode", "Lancé le", "Terminé le"].map((text) => h("th", { scope: "col" }, text));
+function buildHistoryTable(runs, onDeleted, selection) {
+  const headers = ["Nom", "Statut", "Valeurs", "Mode", "Lancé le", "Terminé le"].map((text) => h("th", { scope: "col" }, text));
+  headers.unshift(h("th", { scope: "col" }, h("span", { class: "visually-hidden" }, "Comparer")));
   const actionsHeader = h("th", { scope: "col" }, h("span", { class: "visually-hidden" }, "Actions"));
   return h("div", { class: "table-wrap unbounded" },
     h("table", { class: "data-table" },
       h("thead", null, h("tr", null, headers, actionsHeader)),
-      h("tbody", null, runs.map((run) => buildHistoryRow(run, onDeleted)))));
+      h("tbody", null, runs.map((run) => buildHistoryRow(run, onDeleted, selection)))));
 }
 
 export async function mountRunsPage(outlet) {
@@ -116,11 +121,24 @@ export async function mountRunsPage(outlet) {
   scope.add(() => { isDisposed = true; clearTimeout(pollTimer); });
 
   const errorBox = createErrorBox();
-  const labelInput = h("input", { id: "run-label", class: "input", placeholder: "Scénario de base" });
+  const labelInput = h("input", { id: "run-label", class: "input", placeholder: "Nom libre, ou celui du scénario par défaut" });
+  const scenarioSelect = selectElement({ id: "run-scenario", options: [{ value: "", label: "Valeurs actuelles" }], value: "" });
+  api.listScenarios().then((scenarios) => {
+    if (isDisposed) return;
+    scenarioSelect.replaceChildren(...[{ value: "", label: "Valeurs actuelles" }, ...scenarios.map((scenario) => ({ value: scenario.scenario_id, label: `Scénario : ${scenario.label}` }))]
+      .map((option) => h("option", { value: option.value }, option.label)));
+  }).catch(() => { /* sans la liste, on peut quand même lancer avec les valeurs actuelles */ });
+  const selection = { ids: new Set(), onChange: () => refreshCompareButton() };
+  const compareButton = h("button", { type: "button", class: "button", disabled: true }, icon("gitCompare", 16), " Comparer la sélection");
+  const refreshCompareButton = () => {
+    compareButton.disabled = selection.ids.size < 2;
+    compareButton.lastChild.textContent = selection.ids.size > 0 ? ` Comparer la sélection (${selection.ids.size})` : " Comparer la sélection";
+  };
+  compareButton.addEventListener("click", () => void navigate(`/compare?runs=${[...selection.ids].join(",")}`));
   const launchButton = h("button", { type: "button", class: "button primary" }, icon("play", 16), " Lancer");
   const launch = async () => {
     await runWithBusyButton(launchButton, errorBox, async () => {
-      const run = await api.startRun(labelInput.value);
+      const run = await api.startRun(labelInput.value, scenarioSelect.value || null);
       await navigate(`/runs/${run.run_id}`);
     });
   };
@@ -135,7 +153,8 @@ export async function mountRunsPage(outlet) {
     if (isDisposed) return;
     setChildren(historyHolder, runs.length === 0
       ? emptyState({ title: "Aucun calcul", description: "Lancez un premier calcul pour voir apparaître les sorties." })
-      : buildHistoryTable(runs, refreshHistory));
+      : h("div", { class: "stack" }, buildHistoryTable(runs, refreshHistory, selection), h("div", { class: "inline-actions" }, compareButton)));
+    refreshCompareButton();
     if (runs.some((run) => run.status === "running")) pollTimer = setTimeout(refreshHistory, 1500);
   }
 
@@ -147,8 +166,9 @@ export async function mountRunsPage(outlet) {
     h("section", { class: "card", "aria-labelledby": "launch-title" },
       h("h2", { id: "launch-title" }, "Lancer un calcul"),
       h("div", { class: "inline-actions", style: { alignItems: "flex-end" } },
-        h("div", { class: "field", style: { flex: "1", minWidth: "240px" } }, h("label", { for: "run-label" }, "Nom du calcul (optionnel)"), labelInput), launchButton),
-      h("span", { class: "hint muted", style: { fontSize: "0.8rem" } }, "Les valeurs sont figées au moment du lancement : vous pouvez continuer à les modifier pendant le calcul."),
+        h("div", { class: "field", style: { flex: "1", minWidth: "240px" } }, h("label", { for: "run-label" }, "Nom du calcul (optionnel)"), labelInput),
+        h("div", { class: "field", style: { minWidth: "240px" } }, h("label", { for: "run-scenario" }, "Valeurs utilisées"), scenarioSelect), launchButton),
+      h("span", { class: "hint muted", style: { fontSize: "0.8rem" } }, "Les valeurs sont figées au moment du lancement : vous pouvez continuer à les modifier pendant le calcul. Avec un scénario, les valeurs actuelles ne sont pas touchées."),
       errorBox.element),
     settingsHolder,
     h("section", { "aria-labelledby": "history-title", class: "stack-lg" }, h("h2", { id: "history-title" }, "Historique"), historyHolder),

@@ -325,12 +325,53 @@ export function evaluateCurve(curve, context, getEntries) {
         chartType: seriesDefinition.chart_type ?? curve.chart_type,
         valueAxis: seriesDefinition.value_axis ?? "left",
         unit,
+        quantityKind: seriesDefinition.quantity_kind,
         points,
       });
     }
     if (groups.size === 0) warnings.push(`« ${quantity.label} » n'a aucune valeur à tracer avec ces réglages.`);
   });
   return { errors, warnings, axes: axisViews, series };
+}
+
+/** Clé d'un point (ses coordonnées) pour retrouver le même point d'une série à l'autre. */
+const coordinatesKey = (point) => point.coords.join(KEY_SEPARATOR);
+
+/**
+ * Évalue une courbe 2D pour PLUSIEURS calculs : les séries « sortie » sont tracées une fois par calcul (nom suffixé par le
+ * calcul), les séries « paramètre » une seule fois. `getEntries(runId, kind, name)` renvoie les valeurs d'une grandeur
+ * (runId vaut null pour un paramètre). Avec `deltaAgainstFirst`, les séries « sortie » des calculs suivants deviennent
+ * l'écart avec le premier calcul (qui n'est plus tracé). Renvoie la même forme que `evaluateCurve`.
+ */
+export function evaluateCurveForRuns(curve, context, runs, getEntries, { deltaAgainstFirst = false } = {}) {
+  const merged = { errors: [], warnings: [], axes: [], series: [] };
+  const referenceSeries = new Map(); // id de série -> Map(clé de point -> valeur), calcul de référence
+  const isComparison = runs.length > 1;
+  runs.forEach((run, runPosition) => {
+    const evaluation = evaluateCurve(curve, context, (kind, name) => getEntries(kind === "output" ? run.run_id : null, kind, name));
+    if (runPosition === 0) { merged.axes = evaluation.axes; merged.errors = evaluation.errors; }
+    merged.warnings.push(...evaluation.warnings.map((message) => (isComparison ? `${run.label} : ${message}` : message)));
+    for (const series of evaluation.series) {
+      if (series.quantityKind !== "output") {
+        if (runPosition === 0) merged.series.push(series); // un paramètre ne dépend pas du calcul
+        continue;
+      }
+      if (!isComparison) { merged.series.push(series); continue; }
+      if (runPosition === 0) {
+        referenceSeries.set(series.id, new Map(series.points.map((point) => [coordinatesKey(point), point.value])));
+        if (deltaAgainstFirst) continue; // la référence vaut 0 par définition : on ne la trace pas
+        merged.series.push({ ...series, id: `${run.run_id}|${series.id}`, name: `${series.name} · ${run.label}` });
+        continue;
+      }
+      if (!deltaAgainstFirst) { merged.series.push({ ...series, id: `${run.run_id}|${series.id}`, name: `${series.name} · ${run.label}` }); continue; }
+      const reference = referenceSeries.get(series.id) ?? new Map();
+      const points = series.points
+        .filter((point) => reference.has(coordinatesKey(point)))
+        .map((point) => ({ coords: point.coords, value: point.value - reference.get(coordinatesKey(point)) }));
+      merged.series.push({ ...series, id: `${run.run_id}|${series.id}`, name: `${series.name} · ${run.label} − ${runs[0].label}`, points });
+    }
+  });
+  return merged;
 }
 
 /** Surface : valeurs de chaque axe (catégories ou nombres triés) et matrice z[ligneY][colonneX] (null si absente). */
@@ -381,3 +422,38 @@ export function emptyCurve(mode, componentName) {
     series: [],
   };
 }
+
+// ---------------------------------------------------------------------- comparaison de calculs
+
+/** Indice de la dimension d'une sortie tracée en abscisse : l'axe de temps s'il y en a un, sinon la première dimension. */
+export function comparisonAxisPosition(output, context) {
+  const timePosition = output.dimension_set_names.findIndex((name) => context.setsByName.get(name)?.is_time_axis);
+  return timePosition >= 0 ? timePosition : 0;
+}
+
+/** Traitements par défaut des autres dimensions d'une sortie (somme), alignés sur ses dimensions ; null à la position de l'abscisse. */
+export function defaultComparisonChoices(output, context) {
+  const axisPosition = comparisonAxisPosition(output, context);
+  return output.dimension_set_names.map((_, position) => (position === axisPosition ? null : { mode: "sum", element: null }));
+}
+
+/**
+ * Courbe 2D synthétique pour comparer une sortie entre calculs : abscisse = `comparisonAxisPosition`, autres dimensions
+ * traitées selon `choices` (voir `defaultComparisonChoices`). Une sortie sans dimension n'est pas
+ * concernée (voir `isComparableAsCurve`) : elle se compare dans un tableau.
+ */
+export function buildOutputComparisonCurve(output, context, choices, chartType = "line") {
+  const axisPosition = comparisonAxisPosition(output, context);
+  return {
+    curve_id: `compare-${output.name}`, label: output.label, description: "", mode: "xy", component_name: null, chart_type: chartType,
+    x_axis: { source_kind: "set", source_name: output.dimension_set_names[axisPosition], dimension_choices: [], label: "" },
+    y_axis: null,
+    series: [{
+      quantity_kind: "output", quantity_name: output.name, label: "", chart_type: null, value_axis: "left",
+      dimension_choices: choices.map((choice, position) => (position === axisPosition || !choice ? { mode: "point", element: null } : choice)),
+    }],
+  };
+}
+
+/** Vrai si la sortie a au moins une dimension (sinon c'est un indicateur unique, comparé dans un tableau). */
+export const isComparableAsCurve = (output) => output.dimension_set_names.length > 0;

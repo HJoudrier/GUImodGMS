@@ -126,6 +126,24 @@ class RunRecord:
     finished_at: datetime | None = None
     log_text: str = ""
     error_message: str = ""
+    # Scénario dont les valeurs ont servi au calcul (None = valeurs saisies au moment du lancement).
+    # Le libellé est recopié : il reste lisible même si le scénario est supprimé ou renommé.
+    scenario_id: str | None = None
+    scenario_label: str = ""
+
+
+@dataclass
+class ScenarioDefinition:
+    """Un scénario : un jeu complet de valeurs de paramètres, nommé, que l'on peut appliquer ou utiliser pour un calcul.
+
+    `parameter_values` associe chaque nom de paramètre à ses valeurs saisies (les paramètres sans valeur sont absents).
+    """
+
+    scenario_id: str
+    label: str
+    created_at: datetime
+    description: str = ""
+    parameter_values: dict[str, IndexedValues] = field(default_factory=dict)
 
 
 @dataclass
@@ -202,6 +220,34 @@ class CurveDefinition:
     y_axis: CurveAxisDefinition | None = None  # surfaces seulement
     component_name: str | None = None
     description: str = ""
+
+
+# ---------------------------------------------------------------------- projet complet
+
+@dataclass
+class ProjectRun:
+    """Un calcul de l'historique avec les valeurs de sortie qu'il a produites (nom de sortie -> valeurs)."""
+
+    record: RunRecord
+    output_values: dict[str, IndexedValues] = field(default_factory=dict)
+
+
+@dataclass
+class ProjectContent:
+    """Tout le contenu d'un projet : structure de l'étude, valeurs saisies, courbes et (facultativement) historique des calculs.
+
+    Les réglages de calcul (chemins de GAMS, du modèle) sont propres à la machine et ne font pas partie du projet.
+    """
+
+    sets: list[SetDefinition] = field(default_factory=list)
+    components: list[ComponentDefinition] = field(default_factory=list)
+    parameters: list[ParameterDefinition] = field(default_factory=list)
+    outputs: list[OutputDefinition] = field(default_factory=list)
+    curves: list[CurveDefinition] = field(default_factory=list)
+    parameter_values: dict[str, IndexedValues] = field(default_factory=dict)
+    runs: list[ProjectRun] = field(default_factory=list)
+    scenarios: list[ScenarioDefinition] = field(default_factory=list)
+    exported_at: datetime | None = None
 
 
 @dataclass

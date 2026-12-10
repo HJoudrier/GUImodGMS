@@ -21,9 +21,11 @@ from guimodgms.domain.entities import (
     IndexedValues,
     OutputDefinition,
     ParameterDefinition,
+    ProjectContent,
     RunRecord,
     RunSettings,
     RunStatus,
+    ScenarioDefinition,
     SetDefinition,
 )
 
@@ -54,7 +56,12 @@ CREATE TABLE IF NOT EXISTS curves (
 );
 CREATE TABLE IF NOT EXISTS runs (
     run_id TEXT PRIMARY KEY, label TEXT NOT NULL, status TEXT NOT NULL, runner_kind TEXT NOT NULL,
-    created_at TEXT NOT NULL, finished_at TEXT, log_text TEXT NOT NULL DEFAULT '', error_message TEXT NOT NULL DEFAULT ''
+    created_at TEXT NOT NULL, finished_at TEXT, log_text TEXT NOT NULL DEFAULT '', error_message TEXT NOT NULL DEFAULT '',
+    scenario_id TEXT, scenario_label TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS scenarios (
+    scenario_id TEXT PRIMARY KEY, label TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL, values_json TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS run_output_values (
     run_id TEXT NOT NULL, output_name TEXT NOT NULL, entries_json TEXT NOT NULL,
@@ -73,6 +80,22 @@ def decode_indexed_values(entries_json: str) -> IndexedValues:
     """Désérialise le JSON produit par `encode_indexed_values`."""
     decoded = json.loads(entries_json)
     return {tuple(key): float(value) for key, value in zip(decoded["keys"], decoded["values"])}
+
+
+def encode_scenario_values(parameter_values: dict[str, IndexedValues]) -> str:
+    """Valeurs d'un scénario (nom de paramètre -> valeurs indexées) en JSON compact."""
+    return json.dumps(
+        {name: {"keys": [list(key) for key in values], "values": list(values.values())} for name, values in parameter_values.items()},
+        separators=(",", ":"),
+    )
+
+
+def decode_scenario_values(values_json: str) -> dict[str, IndexedValues]:
+    """Désérialise le JSON produit par `encode_scenario_values`."""
+    return {
+        name: {tuple(key): float(value) for key, value in zip(block["keys"], block["values"])}
+        for name, block in json.loads(values_json).items()
+    }
 
 
 def _choices_to_json(choices: tuple[DimensionChoice, ...]) -> list[dict]:
@@ -128,6 +151,11 @@ class SqliteRepository:
             for column_name in ("dimension_set_names_json", "tuples_json"):  # ensembles multidimensionnels
                 if column_name not in set_columns:
                     connection.execute(f"ALTER TABLE sets ADD COLUMN {column_name} TEXT NOT NULL DEFAULT '[]'")
+            run_columns = {row["name"] for row in connection.execute("PRAGMA table_info(runs)")}
+            if "scenario_id" not in run_columns:  # calculs créés avant les scénarios
+                connection.execute("ALTER TABLE runs ADD COLUMN scenario_id TEXT")
+            if "scenario_label" not in run_columns:
+                connection.execute("ALTER TABLE runs ADD COLUMN scenario_label TEXT NOT NULL DEFAULT ''")
             if "parent_component_name" not in component_columns:
                 connection.execute("ALTER TABLE components ADD COLUMN parent_component_name TEXT")
 
@@ -341,18 +369,20 @@ class SqliteRepository:
             runner_kind=row["runner_kind"], created_at=datetime.fromisoformat(row["created_at"]),
             finished_at=datetime.fromisoformat(row["finished_at"]) if row["finished_at"] else None,
             log_text=row["log_text"], error_message=row["error_message"],
+            scenario_id=row["scenario_id"], scenario_label=row["scenario_label"],
         )
 
     def save_run(self, run_record: RunRecord) -> None:
         self._execute(
-            """INSERT INTO runs (run_id, label, status, runner_kind, created_at, finished_at, log_text, error_message)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """INSERT INTO runs (run_id, label, status, runner_kind, created_at, finished_at, log_text, error_message,
+                                 scenario_id, scenario_label)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT(run_id) DO UPDATE SET label=excluded.label, status=excluded.status,
                finished_at=excluded.finished_at, log_text=excluded.log_text, error_message=excluded.error_message""",
             (run_record.run_id, run_record.label, run_record.status.value, run_record.runner_kind,
              run_record.created_at.isoformat(),
              run_record.finished_at.isoformat() if run_record.finished_at else None,
-             run_record.log_text, run_record.error_message),
+             run_record.log_text, run_record.error_message, run_record.scenario_id, run_record.scenario_label),
         )
 
     def get_run(self, run_id: str) -> RunRecord | None:
@@ -382,6 +412,105 @@ class SqliteRepository:
     def list_run_output_names(self, run_id: str) -> list[str]:
         rows = self._fetch_all("SELECT output_name FROM run_output_values WHERE run_id = ? ORDER BY rowid", (run_id,))
         return [row["output_name"] for row in rows]
+
+    # ------------------------------------------------------------------ scénarios
+
+    @staticmethod
+    def _row_to_scenario(row: sqlite3.Row) -> ScenarioDefinition:
+        """Convertit une ligne SQL en `ScenarioDefinition`."""
+        return ScenarioDefinition(
+            scenario_id=row["scenario_id"], label=row["label"], description=row["description"],
+            created_at=datetime.fromisoformat(row["created_at"]), parameter_values=decode_scenario_values(row["values_json"]),
+        )
+
+    def list_scenarios(self) -> list[ScenarioDefinition]:
+        return [self._row_to_scenario(row) for row in self._fetch_all("SELECT * FROM scenarios ORDER BY rowid")]
+
+    def get_scenario(self, scenario_id: str) -> ScenarioDefinition | None:
+        rows = self._fetch_all("SELECT * FROM scenarios WHERE scenario_id = ?", (scenario_id,))
+        return self._row_to_scenario(rows[0]) if rows else None
+
+    def save_scenario(self, scenario: ScenarioDefinition) -> None:
+        self._execute(
+            """INSERT INTO scenarios (scenario_id, label, description, created_at, values_json) VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT(scenario_id) DO UPDATE SET label=excluded.label, description=excluded.description,
+               values_json=excluded.values_json""",
+            (scenario.scenario_id, scenario.label, scenario.description, scenario.created_at.isoformat(),
+             encode_scenario_values(scenario.parameter_values)),
+        )
+
+    def delete_scenario(self, scenario_id: str) -> None:
+        self._execute("DELETE FROM scenarios WHERE scenario_id = ?", (scenario_id,))
+
+    # ------------------------------------------------------------------ projet complet
+
+    def replace_project(self, content: ProjectContent) -> None:
+        """Vide les tables de l'étude et les remplit avec `content`, dans UNE transaction (tout ou rien).
+
+        Les réglages de calcul (table `settings`) ne sont pas touchés.
+        """
+        with closing(self._connect()) as connection, connection:  # `with connection` : commit, ou rollback si exception
+            for table_name in ("sets", "components", "parameters", "parameter_values", "outputs", "curves",
+                               "runs", "run_output_values", "scenarios"):
+                connection.execute(f"DELETE FROM {table_name}")
+            for set_definition in content.sets:
+                connection.execute(
+                    """INSERT INTO sets (name, label, description, parent_set_name, is_time_axis, elements_json,
+                                         dimension_set_names_json, tuples_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (set_definition.name, set_definition.label, set_definition.description, set_definition.parent_set_name,
+                     int(set_definition.is_time_axis), json.dumps(list(set_definition.elements)),
+                     json.dumps(list(set_definition.dimension_set_names)),
+                     json.dumps([list(member) for member in set_definition.tuples])),
+                )
+            for component in content.components:
+                connection.execute(
+                    "INSERT INTO components (name, label, description, color, parent_component_name) VALUES (?, ?, ?, ?, ?)",
+                    (component.name, component.label, component.description, component.color, component.parent_component_name),
+                )
+            for parameter in content.parameters:
+                connection.execute(
+                    """INSERT INTO parameters (name, label, unit, description, dimension_set_names_json, component_name,
+                                               default_value) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                    (parameter.name, parameter.label, parameter.unit, parameter.description,
+                     json.dumps(list(parameter.dimension_set_names)), parameter.component_name, parameter.default_value),
+                )
+            for parameter_name, values in content.parameter_values.items():
+                connection.execute(
+                    "INSERT INTO parameter_values (parameter_name, entries_json) VALUES (?, ?)",
+                    (parameter_name, encode_indexed_values(values)),
+                )
+            for output in content.outputs:
+                connection.execute(
+                    """INSERT INTO outputs (name, label, unit, description, dimension_set_names_json, component_name)
+                       VALUES (?, ?, ?, ?, ?, ?)""",
+                    (output.name, output.label, output.unit, output.description,
+                     json.dumps(list(output.dimension_set_names)), output.component_name),
+                )
+            for curve in content.curves:
+                connection.execute(
+                    "INSERT INTO curves (curve_id, label, description, component_name, definition_json) VALUES (?, ?, ?, ?, ?)",
+                    (curve.curve_id, curve.label, curve.description, curve.component_name, encode_curve_definition(curve)),
+                )
+            for project_run in content.runs:
+                record = project_run.record
+                connection.execute(
+                    """INSERT INTO runs (run_id, label, status, runner_kind, created_at, finished_at, log_text, error_message,
+                                         scenario_id, scenario_label) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (record.run_id, record.label, record.status.value, record.runner_kind, record.created_at.isoformat(),
+                     record.finished_at.isoformat() if record.finished_at else None, record.log_text, record.error_message,
+                     record.scenario_id, record.scenario_label),
+                )
+                for output_name, values in project_run.output_values.items():
+                    connection.execute(
+                        "INSERT INTO run_output_values (run_id, output_name, entries_json) VALUES (?, ?, ?)",
+                        (record.run_id, output_name, encode_indexed_values(values)),
+                    )
+            for scenario in content.scenarios:
+                connection.execute(
+                    "INSERT INTO scenarios (scenario_id, label, description, created_at, values_json) VALUES (?, ?, ?, ?, ?)",
+                    (scenario.scenario_id, scenario.label, scenario.description, scenario.created_at.isoformat(),
+                     encode_scenario_values(scenario.parameter_values)),
+                )
 
     # ------------------------------------------------------------------ réglages
 

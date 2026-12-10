@@ -3,7 +3,7 @@
 
 import { api, ApiError } from "../api.js";
 import { formatNumber } from "../chartModel.js";
-import { CATEGORY_ONLY_TYPES, SURFACE_CHART_TYPES, XY_CHART_TYPES, axesOf, buildCurveContext, buildCurveTable, evaluateCurve } from "../curveModel.js";
+import { CATEGORY_ONLY_TYPES, SURFACE_CHART_TYPES, XY_CHART_TYPES, axesOf, buildCurveContext, buildCurveTable, evaluateCurveForRuns } from "../curveModel.js";
 import { h, setChildren } from "../dom.js";
 import { icon } from "../icons.js";
 import { state } from "../state.js";
@@ -22,13 +22,19 @@ export function chartTypesFor(curve) {
 const formatCoordinate = (value) => (typeof value === "number" ? formatNumber(value) : String(value));
 
 /**
- * Crée la vue d'une courbe. Options : { curve, runId, onChartTypeChange (facultatif : affiche le sélecteur de type), height }.
+ * Crée la vue d'une courbe. Options : { curve, runId, runs, deltaAgainstFirst, onChartTypeChange (facultatif : affiche le
+ * sélecteur de type), height }. `runs` ([{ run_id, label }]) superpose plusieurs calculs pour les séries « sortie » ;
+ * `deltaAgainstFirst` trace alors l'écart avec le premier. Sans `runs`, `runId` désigne l'unique calcul affiché.
  * Renvoie { element, update(curve) }.
  */
-export function createCurveView({ curve: initialCurve, runId, onChartTypeChange, height = 360 }, scope) {
+export function createCurveView({ curve: initialCurve, runId, runs: requestedRuns, deltaAgainstFirst = false, onChartTypeChange, height = 360 }, scope) {
   let curve = initialCurve;
+  const allRuns = requestedRuns?.length ? requestedRuns : [{ run_id: runId ?? null, label: "" }];
+  /** Calculs réellement tracés : une surface ne trace qu'un calcul. */
+  const activeRuns = () => (curve.mode === "surface" ? allRuns.slice(0, 1) : allRuns);
   let refreshToken = 0;
-  const valuesCache = new Map(); // « kind:name » -> promesse des valeurs (ou null si indisponibles)
+  const valuesCache = new Map(); // « calcul:kind:name » -> promesse des valeurs (ou null si indisponibles)
+  const cacheKey = (forRunId, kind, name) => `${kind === "output" ? forRunId : ""}:${kind}:${name}`;
 
   const messages = h("div", { class: "stack" });
   const toolbar = h("div", { class: "chart-toolbar" });
@@ -42,12 +48,12 @@ export function createCurveView({ curve: initialCurve, runId, onChartTypeChange,
   let tableButton = null;
 
   /** Valeurs d'une grandeur : paramètre = valeurs saisies ; sortie = valeurs du calcul choisi (null si absente). */
-  const fetchEntries = (kind, name) => {
-    const key = `${kind}:${name}`;
+  const fetchEntries = (forRunId, kind, name) => {
+    const key = cacheKey(forRunId, kind, name);
     if (!valuesCache.has(key)) {
       const request = kind === "parameter"
         ? api.getParameterValues(name).then((data) => data.entries)
-        : runId ? api.getRunOutputValues(runId, name).then((data) => data.entries) : Promise.resolve(null);
+        : forRunId ? api.getRunOutputValues(forRunId, name).then((data) => data.entries) : Promise.resolve(null);
       valuesCache.set(key, request.catch((error) => {
         if (error instanceof ApiError && error.statusCode === 404) return null;
         throw error;
@@ -83,15 +89,17 @@ export function createCurveView({ curve: initialCurve, runId, onChartTypeChange,
     const context = buildCurveContext(state.study);
     let valuesByKey;
     try {
-      const wanted = [...new Map(requiredQuantities().map(([kind, name]) => [`${kind}:${name}`, [kind, name]])).values()]
-        .filter(([kind, name]) => (kind === "parameter" ? context.parametersByName : context.outputsByName).has(name));
-      valuesByKey = new Map(await Promise.all(wanted.map(async ([kind, name]) => [`${kind}:${name}`, await fetchEntries(kind, name)])));
+      const runs = activeRuns();
+      const wanted = [...new Map(requiredQuantities().flatMap(([kind, name]) =>
+        (kind === "output" ? runs : [runs[0]]).map((run) => [cacheKey(run.run_id, kind, name), [run.run_id, kind, name]]))).values()]
+        .filter(([, kind, name]) => (kind === "parameter" ? context.parametersByName : context.outputsByName).has(name));
+      valuesByKey = new Map(await Promise.all(wanted.map(async ([forRunId, kind, name]) => [cacheKey(forRunId, kind, name), await fetchEntries(forRunId, kind, name)])));
     } catch (error) {
       if (token === refreshToken) setChildren(messages, errorBanner(error.message));
       return;
     }
     if (token !== refreshToken) return;
-    const evaluation = evaluateCurve(curve, context, (kind, name) => valuesByKey.get(`${kind}:${name}`) ?? null);
+    const evaluation = evaluateCurveForRuns(curve, context, activeRuns(), (forRunId, kind, name) => valuesByKey.get(cacheKey(forRunId, kind, name)) ?? null, { deltaAgainstFirst });
     setChildren(messages,
       evaluation.errors.map((message) => errorBanner(message)),
       evaluation.warnings.length > 0 ? h("ul", { class: "muted", style: { margin: 0, paddingLeft: "1.2rem" } }, evaluation.warnings.map((message) => h("li", null, message))) : null,

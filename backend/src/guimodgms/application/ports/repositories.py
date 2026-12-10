@@ -10,8 +10,10 @@ from guimodgms.domain.entities import (
     IndexedValues,
     OutputDefinition,
     ParameterDefinition,
+    ProjectContent,
     RunRecord,
     RunSettings,
+    ScenarioDefinition,
     SetDefinition,
 )
 
@@ -63,6 +65,23 @@ class RunRepository(Protocol):
     def save_run_output_values(self, run_id: str, output_name: str, values: IndexedValues) -> None: ...
     def get_run_output_values(self, run_id: str, output_name: str) -> IndexedValues | None: ...
     def list_run_output_names(self, run_id: str) -> list[str]: ...
+
+
+class ScenarioRepository(Protocol):
+    """Stockage des scénarios (jeux de valeurs de paramètres nommés)."""
+
+    def list_scenarios(self) -> list[ScenarioDefinition]: ...
+    def get_scenario(self, scenario_id: str) -> ScenarioDefinition | None: ...
+    def save_scenario(self, scenario: ScenarioDefinition) -> None: ...
+    def delete_scenario(self, scenario_id: str) -> None: ...
+
+
+class ProjectRepository(Protocol):
+    """Remplacement atomique de tout le contenu de l'étude (ensembles, composants, paramètres, valeurs, sorties, courbes, calculs)."""
+
+    def replace_project(self, content: ProjectContent) -> None:
+        """Remplace tout, dans une seule transaction : en cas d'échec, l'étude précédente est intacte."""
+        ...
 
 
 class SettingsRepository(Protocol):

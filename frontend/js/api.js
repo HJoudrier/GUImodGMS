@@ -92,6 +92,11 @@ export const api = {
   previewGdxImport: (gdxBase64, selection) => sendRequest("POST", "/gdx/import/preview", { gdx_base64: gdxBase64, selection }),
   importGdx: (gdxBase64, selection, fileName) => sendRequest("POST", "/gdx/import", { gdx_base64: gdxBase64, selection, file_name: fileName }),
 
+  /** Adresse de téléchargement du fichier de projet (JSON) ; valeurs et historique des calculs sont facultatifs. */
+  projectExportUrl: (includeValues, includeRuns) => `/api/project/export?include_values=${includeValues}&include_runs=${includeRuns}`,
+  previewProjectImport: (projectText) => sendRequest("POST", "/project/import/preview", { project_text: projectText }),
+  importProject: (projectText) => sendRequest("POST", "/project/import", { project_text: projectText }),
+
   createParameter: (parameter) => sendRequest("POST", "/parameters", parameter),
   updateParameter: (parameter) => sendRequest("PUT", `/parameters/${parameter.name}`, parameter),
   deleteParameter: (name) => sendRequest("DELETE", `/parameters/${name}`),
@@ -110,7 +115,17 @@ export const api = {
   getRunSettings: () => sendRequest("GET", "/run-settings"),
   updateRunSettings: (settings) => sendRequest("PUT", "/run-settings", settings),
   getModelInputPreview: () => sendRequest("GET", "/model-input-preview"),
-  startRun: (label) => sendRequest("POST", "/runs", { label }),
+  startRun: (label, scenarioId = null) => sendRequest("POST", "/runs", { label, scenario_id: scenarioId }),
+
+  listScenarios: () => sendRequest("GET", "/scenarios"),
+  createScenario: (label, description = "") => sendRequest("POST", "/scenarios", { label, description }),
+  updateScenario: (scenarioId, { label, description = "", captureCurrent = false }) =>
+    sendRequest("PUT", `/scenarios/${scenarioId}`, { label, description, capture_current: captureCurrent }),
+  duplicateScenario: (scenarioId, label) => sendRequest("POST", `/scenarios/${scenarioId}/duplicate`, { label }),
+  applyScenario: (scenarioId) => sendRequest("POST", `/scenarios/${scenarioId}/apply`),
+  deleteScenario: (scenarioId) => sendRequest("DELETE", `/scenarios/${scenarioId}`),
+  /** Paramètres dont les valeurs diffèrent entre deux scénarios ; « current » désigne les valeurs actuelles. */
+  compareScenarios: (left, right) => sendRequest("GET", `/scenarios/differences?left=${encodeURIComponent(left)}&right=${encodeURIComponent(right)}`),
   listRuns: () => sendRequest("GET", "/runs"),
   getRun: (runId) => sendRequest("GET", `/runs/${runId}`),
   deleteRun: (runId) => sendRequest("DELETE", `/runs/${runId}`),

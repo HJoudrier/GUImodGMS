@@ -8,6 +8,7 @@ import { openComponentDialog } from "../components/componentDialog.js";
 import { openImportDialog } from "../components/componentExchangeDialogs.js";
 import { openGdxExportDialog, openGdxImportDialog } from "../components/gdxDialogs.js";
 import { pageHeader } from "../components/layout.js";
+import { openProjectExportDialog, openProjectImportDialog } from "../components/projectDialogs.js";
 import { formatDateTime, runStatusBadge } from "../components/runWidgets.js";
 import { emptyState } from "../components/ui.js";
 import { state } from "../state.js";
@@ -47,6 +48,8 @@ export async function mountOverviewPage(outlet) {
     pageHeader({ title: "Vue d'ensemble", subtitle: "Regroupez les paramètres qui agissent sur un même périmètre dans un composant.", actions: [
       h("button", { type: "button", class: "button", onClick: () => openGdxImportDialog() }, icon("upload", 16), " Importer un GDX"),
       h("button", { type: "button", class: "button", onClick: () => void openGdxExportDialog() }, icon("download", 16), " Exporter en GDX"),
+      h("button", { type: "button", class: "button", onClick: () => openProjectImportDialog() }, icon("upload", 16), " Charger un projet"),
+      h("button", { type: "button", class: "button", onClick: () => openProjectExportDialog() }, icon("download", 16), " Enregistrer le projet"),
       createImportButton(), newComponentButton] }),
     h("section", { "aria-label": "Chiffres clés", class: "stat-row" },
       stat(study.sets.length, "ensembles"), stat(study.parameters.length, "paramètres d'entrée"), stat(study.outputs.length, "sorties déclarées"),

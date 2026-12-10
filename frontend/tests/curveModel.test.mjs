@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { buildCurveContext, buildCurveTable, buildSurfaceGrid, emptyCurve, evaluateCurve, normalizeCurve } from "../js/curveModel.js";
+import { buildCurveContext, buildCurveTable, buildSurfaceGrid, emptyCurve, evaluateCurve, evaluateCurveForRuns, normalizeCurve, buildOutputComparisonCurve, defaultComparisonChoices, comparisonAxisPosition, isComparableAsCurve } from "../js/curveModel.js";
 
 const study = {
   sets: [
@@ -103,5 +103,61 @@ describe("surfaces", () => {
     const result = evaluateCurve(scatter, context, getEntries);
     assert.deepEqual(result.errors, []);
     assert.deepEqual(result.series[0].points.map((p) => p.coords), [[10, 3], [20, 1], [30, 2]]);
+  });
+});
+
+describe("evaluateCurveForRuns", () => {
+  const runs = [{ run_id: "r1", label: "Base" }, { run_id: "r2", label: "Variante" }];
+  const outputsByRun = {
+    r1: [{ index: ["u1", "t1"], value: 4 }, { index: ["u1", "t2"], value: 8 }],
+    r2: [{ index: ["u1", "t1"], value: 5 }, { index: ["u1", "t2"], value: 6 }, { index: ["u1", "t3"], value: 1 }],
+  };
+  const getRunEntries = (runId, kind, name) => (kind === "output" ? (outputsByRun[runId] ?? null) : getEntries(kind, name));
+  const choices = [{ mode: "element", element: "u1" }, point];
+  const comparedCurve = curve({ series: [series("power", "output", { dimension_choices: choices }), series("load", "parameter", { dimension_choices: [point] })] });
+
+  it("trace une série de sortie par calcul et le paramètre une seule fois", () => {
+    const evaluation = evaluateCurveForRuns(comparedCurve, context, runs, getRunEntries);
+    assert.deepEqual(evaluation.series.map((s) => s.name), ["Puissance · Base", "Charge", "Puissance · Variante"]);
+    assert.deepEqual(evaluation.series[2].points.map((p) => p.value), [5, 6, 1]);
+  });
+  it("avec un seul calcul, ne change pas les noms", () => {
+    const evaluation = evaluateCurveForRuns(comparedCurve, context, [runs[0]], getRunEntries);
+    assert.deepEqual(evaluation.series.map((s) => s.name), ["Puissance", "Charge"]);
+  });
+  it("calcule l'écart avec le premier calcul sur les points communs", () => {
+    const evaluation = evaluateCurveForRuns(comparedCurve, context, runs, getRunEntries, { deltaAgainstFirst: true });
+    const delta = evaluation.series.find((s) => s.name.includes("−"));
+    assert.equal(delta.name, "Puissance · Variante − Base");
+    assert.deepEqual(delta.points.map((p) => p.value), [1, -2]); // t3 absent de la référence : ignoré
+    assert.ok(!evaluation.series.some((s) => s.name === "Puissance · Base"));
+  });
+  it("signale un calcul sans la sortie, en le nommant", () => {
+    const evaluation = evaluateCurveForRuns(comparedCurve, context, [...runs, { run_id: "r3", label: "Vide" }], getRunEntries);
+    assert.ok(evaluation.warnings.some((message) => message.startsWith("Vide :")));
+  });
+});
+
+describe("courbe de comparaison d'une sortie", () => {
+  const power = study.outputs[0];
+  it("met le temps en abscisse et additionne les autres dimensions", () => {
+    assert.equal(comparisonAxisPosition(power, context), 1);
+    const choices = defaultComparisonChoices(power, context);
+    assert.deepEqual(choices, [{ mode: "sum", element: null }, null]);
+    const synthetic = buildOutputComparisonCurve(power, context, choices);
+    assert.deepEqual(synthetic.series[0].dimension_choices.map((c) => c.mode), ["sum", "point"]);
+    assert.equal(synthetic.x_axis.source_name, "t");
+  });
+  it("produit une courbe évaluable pour plusieurs calculs", () => {
+    const synthetic = buildOutputComparisonCurve(power, context, [{ mode: "element", element: "u1" }, null]);
+    const runs = [{ run_id: "r1", label: "A" }, { run_id: "r2", label: "B" }];
+    const evaluation = evaluateCurveForRuns(synthetic, context, runs, (runId, kind, name) => (kind === "output" ? data["output:power"].map((e) => ({ ...e, value: e.value * (runId === "r2" ? 2 : 1) })) : null));
+    assert.deepEqual(evaluation.errors, []);
+    assert.deepEqual(evaluation.series.map((s) => s.name), ["Puissance · A", "Puissance · B"]);
+    assert.deepEqual(evaluation.series[1].points.map((p) => p.value), [8, 16]);
+  });
+  it("ne propose pas de courbe pour une sortie sans dimension", () => {
+    assert.equal(isComparableAsCurve({ dimension_set_names: [] }), false);
+    assert.equal(isComparableAsCurve(power), true);
   });
 });
