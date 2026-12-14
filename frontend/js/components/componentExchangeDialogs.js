@@ -16,9 +16,9 @@ const STATUS_BADGES = {
 };
 
 /** Tableau d'aperçu d'import : une ligne par élément avec son statut (nouveau / identique / différent / conflit). */
-export function buildItemsTable(items) {
+export function buildItemsTable(items, statusLabels = {}) {
   const rows = items.map((item) => {
-    const badge = STATUS_BADGES[item.status];
+    const badge = { ...STATUS_BADGES[item.status], label: statusLabels[item.status] ?? STATUS_BADGES[item.status].label };
     return h("tr", null,
       h("td", null, KIND_LABELS[item.kind]),
       h("td", null, h("code", null, item.name)),

@@ -1,14 +1,21 @@
-"""Cas d'usage : produire un fichier GDX avec les données de l'étude, ou lire un GDX en choisissant ce qu'on importe.
+"""Cas d'usage : produire un fichier GDX avec les données de l'étude, ou lire un GDX de deux façons distinctes.
 
 Export : tous les ensembles, tous les paramètres (valeurs saisies) et, si on le demande, les sorties d'un calcul (en variables).
-Import : on regarde d'abord le contenu du fichier (`inspect_file`), puis l'utilisateur choisit les symboles à importer,
-leur rôle (paramètre d'entrée ou sortie) et le composant qui les reçoit ; un aperçu valide la sélection avant toute écriture.
+
+Deux imports, qui ne se mélangent jamais :
+- **import de MODÈLE** : on choisit les ensembles, paramètres et variables (séries temporelles comprises) à DÉCLARER dans
+  l'interface, leur rôle (paramètre d'entrée ou sortie) et leur composant. Seule la structure est écrite : aucune valeur,
+  et les ensembles sont créés sans éléments (sauf demande explicite), car les éléments sont des données ;
+- **import de DONNÉES** : on REMPLIT ce qui est déjà déclaré (éléments des ensembles, valeurs des paramètres et séries
+  temporelles, valeurs des sorties). Aucune définition n'est créée ni modifiée : un symbole absent du modèle est refusé.
+
+Dans les deux cas on regarde d'abord le contenu du fichier (`inspect_file`), puis un aperçu valide la sélection avant toute écriture.
 """
 
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 
 from guimodgms.application.ports.gdx_file_gateway import GdxFileGateway
@@ -16,6 +23,7 @@ from guimodgms.application.ports.repositories import ParameterValueRepository, R
 from guimodgms.application.use_cases.study_fragment_importer import (
     ImportPolicy,
     ImportPreview,
+    ItemStatus,
     ImportPreviewItem,
     ImportResult,
     StudyFragment,
@@ -134,6 +142,28 @@ class GdxImportSelection:
     symbols: list[SymbolImportChoice] = field(default_factory=list)
     new_components: list[NewComponentRequest] = field(default_factory=list)
     conflict_policy: ImportPolicy = ImportPolicy.KEEP_EXISTING
+    # Import de modèle : False (défaut) = ensembles créés vides, les éléments étant des données (import de données).
+    include_set_elements: bool = False
+
+
+ELEMENTS_MERGE = "merge"  # ajoute les éléments du fichier à ceux de l'étude
+ELEMENTS_REPLACE = "replace"  # remplace les éléments de l'étude par ceux du fichier
+VALUES_REPLACE = "replace"  # remplace toutes les valeurs du symbole par celles du fichier
+VALUES_MERGE = "merge"  # les valeurs du fichier écrasent les mêmes index ; les autres valeurs sont conservées
+
+
+@dataclass(frozen=True)
+class GdxDataSelection:
+    """Ce qu'on charge depuis un GDX dans le modèle déjà déclaré (import de DONNÉES).
+
+    `set_names` : ensembles (ou ensembles multidimensionnels) dont on charge les éléments ;
+    `symbol_names` : paramètres / variables dont on charge les valeurs (le rôle est celui du modèle : paramètre ou sortie).
+    """
+
+    set_names: list[str] = field(default_factory=list)
+    symbol_names: list[str] = field(default_factory=list)
+    elements_policy: str = ELEMENTS_MERGE
+    values_policy: str = VALUES_REPLACE
 
 
 @dataclass(frozen=True)
@@ -293,19 +323,47 @@ class GdxExchangeUseCases:
 
     # ------------------------------------------------------------------ import
 
-    def preview_import(self, gdx_bytes: bytes, selection: GdxImportSelection) -> ImportPreview:
-        """Valide la sélection sans rien écrire : statut de chaque élément et obstacles éventuels."""
-        fragment, notes, selection_errors = self._build_fragment(self._gdx_gateway.read(gdx_bytes), selection)
+    def preview_model_import(self, gdx_bytes: bytes, selection: GdxImportSelection) -> ImportPreview:
+        """Import de modèle : valide la sélection sans rien écrire (structure seulement, aucune valeur)."""
+        fragment, notes, selection_errors = self._build_model_fragment(self._gdx_gateway.read(gdx_bytes), selection)
         preview = self._importer.preview(fragment)
         items = [self._with_note(item, notes) for item in preview.items]
         return ImportPreview(items, selection_errors + preview.blocking_errors, preview.overwrite_blockers)
 
-    def import_file(self, gdx_bytes: bytes, selection: GdxImportSelection, file_label: str) -> GdxImportResult:
-        """Importe la sélection ; les valeurs des symboles importés comme « sorties » vont dans un calcul « Import GDX »."""
-        fragment, _notes, selection_errors = self._build_fragment(self._gdx_gateway.read(gdx_bytes), selection)
+    def import_model(self, gdx_bytes: bytes, selection: GdxImportSelection) -> ImportResult:
+        """Import de modèle : déclare les ensembles, paramètres, sorties et composants choisis. Aucune valeur n'est écrite."""
+        fragment, _notes, selection_errors = self._build_model_fragment(self._gdx_gateway.read(gdx_bytes), selection)
         if selection_errors:
             raise ValidationFailure("Import impossible : " + " ".join(selection_errors))
-        plan = self._importer.build_plan(fragment, selection.conflict_policy)
+        return self._importer.apply(self._importer.build_plan(fragment, selection.conflict_policy))
+
+    def preview_data_import(self, gdx_bytes: bytes, selection: GdxDataSelection) -> ImportPreview:
+        """Import de données : valide le chargement sans rien écrire."""
+        fragment, errors = self._build_data_fragment(self._gdx_gateway.read(gdx_bytes), selection)
+        plan = self._importer.build_plan(fragment, ImportPolicy.OVERWRITE)
+        return ImportPreview(self._describe_data_items(plan.items, fragment), errors + plan.errors, [])
+
+    @staticmethod
+    def _describe_data_items(items: list[ImportPreviewItem], fragment: StudyFragment) -> list[ImportPreviewItem]:
+        """Phrases adaptées au chargement de données : nombre de valeurs lues (les sorties vont dans un calcul « importé »)."""
+        described = []
+        for item in items:
+            if item.kind == "parameter" and item.name in fragment.parameter_values:
+                count = len(fragment.parameter_values[item.name])
+                changed = item.status == ItemStatus.DIFFERENT
+                item = ImportPreviewItem(item.kind, item.name, item.label, item.status, f"{count} valeur(s)" + ("" if changed else " : déjà à jour"))
+            elif item.kind == "output" and item.name in fragment.output_values:
+                count = len(fragment.output_values[item.name])
+                item = ImportPreviewItem(item.kind, item.name, item.label, ItemStatus.DIFFERENT, f"{count} valeur(s), rangées dans un calcul « Import GDX »")
+            described.append(item)
+        return described
+
+    def import_data(self, gdx_bytes: bytes, selection: GdxDataSelection, file_label: str) -> GdxImportResult:
+        """Import de données : remplit éléments et valeurs du modèle déjà déclaré ; les sorties vont dans un calcul « Import GDX »."""
+        fragment, errors = self._build_data_fragment(self._gdx_gateway.read(gdx_bytes), selection)
+        if errors:
+            raise ValidationFailure("Import impossible : " + " ".join(errors))
+        plan = self._importer.build_plan(fragment, ImportPolicy.OVERWRITE)
         result = self._importer.apply(plan)
         run_id = self._store_output_values_as_run(plan.output_values_to_write, file_label) if plan.output_values_to_write else None
         return GdxImportResult(result, run_id)
@@ -330,6 +388,108 @@ class GdxExchangeUseCases:
         if note is None:
             return item
         return ImportPreviewItem(item.kind, item.name, item.label, item.status, f"{item.detail} · {note}" if item.detail else note)
+
+    # ------------------------------------------------------------------ modèle : structure seulement
+
+    def _build_model_fragment(
+        self, content: GdxContent, selection: GdxImportSelection
+    ) -> tuple[StudyFragment, dict[tuple[str, str], str], list[str]]:
+        """Fragment de STRUCTURE : définitions sans aucune valeur ; ensembles vides (ou conservés tels quels s'ils existent déjà)
+        sauf si `include_set_elements`."""
+        fragment, notes, errors = self._build_fragment(content, selection)
+        study_sets = self._study_sets_by_name()
+        structural_sets = []
+        for set_definition in fragment.sets:
+            if selection.include_set_elements:
+                structural_sets.append(set_definition)
+                continue
+            existing = study_sets.get(set_definition.name)
+            keep_existing_members = existing is not None and existing.is_multidimensional == set_definition.is_multidimensional
+            structural_sets.append(replace(
+                set_definition,
+                elements=existing.elements if keep_existing_members else (),
+                tuples=existing.tuples if keep_existing_members else (),
+            ))
+            if not keep_existing_members and (set_definition.elements or set_definition.tuples):
+                notes.setdefault(("set", set_definition.name), "créé sans éléments (à remplir avec l'import de données)")
+        fragment.sets = structural_sets
+        fragment.parameter_values = {}
+        fragment.output_values = {}
+        return fragment, notes, errors
+
+    # ------------------------------------------------------------------ données : valeurs seulement
+
+    def _build_data_fragment(self, content: GdxContent, selection: GdxDataSelection) -> tuple[StudyFragment, list[str]]:
+        """Fragment de DONNÉES : les définitions de l'étude, inchangées, avec les éléments et valeurs lus dans le fichier.
+
+        Chaque symbole choisi doit déjà exister dans le modèle (même nom, même nombre de dimensions) : rien n'est créé.
+        """
+        errors: list[str] = []
+        fragment = StudyFragment()
+        if selection.elements_policy not in (ELEMENTS_MERGE, ELEMENTS_REPLACE):
+            errors.append(f"Politique d'éléments inconnue « {selection.elements_policy} ».")
+        if selection.values_policy not in (VALUES_REPLACE, VALUES_MERGE):
+            errors.append(f"Politique de valeurs inconnue « {selection.values_policy} ».")
+        if not (selection.set_names or selection.symbol_names):
+            errors.append("Aucun ensemble ni symbole sélectionné.")
+        study_sets = self._study_sets_by_name()
+        study_parameters = {p.name: p for p in self._structure_repository.list_parameters()}
+        study_outputs = {o.name: o for o in self._structure_repository.list_outputs()}
+        gdx_sets = {s.name: s for s in content.sets}
+        gdx_relations = {r.name: r for r in content.relations}
+        gdx_symbols = {s.name: s for s in content.data_symbols}
+        unsupported = {s.name: s for s in content.unsupported}
+        not_in_model = "n'existe pas dans le modèle : importez d'abord le modèle"
+
+        def merged(existing: tuple, incoming: tuple) -> tuple:
+            """Éléments (ou n-uplets) actuels suivis de ceux du fichier qui manquent, ou ceux du fichier seuls."""
+            if selection.elements_policy == ELEMENTS_REPLACE:
+                return incoming
+            known = set(existing)
+            return existing + tuple(item for item in incoming if item not in known)
+
+        for set_name in dict.fromkeys(selection.set_names):
+            existing = study_sets.get(set_name)
+            if set_name not in gdx_sets and set_name not in gdx_relations:
+                errors.append(f"L'ensemble « {set_name} » est absent du fichier.")
+            elif existing is None:
+                errors.append(f"L'ensemble « {set_name} » {not_in_model}.")
+            elif set_name in gdx_relations:
+                if not existing.is_multidimensional:
+                    errors.append(f"« {set_name} » est un ensemble simple dans le modèle mais multidimensionnel dans le fichier.")
+                else:
+                    fragment.sets.append(replace(existing, tuples=merged(existing.tuples, gdx_relations[set_name].tuples)))
+            elif existing.is_multidimensional:
+                errors.append(f"« {set_name} » est multidimensionnel dans le modèle mais simple dans le fichier.")
+            else:
+                fragment.sets.append(replace(existing, elements=merged(existing.elements, gdx_sets[set_name].elements)))
+
+        for symbol_name in dict.fromkeys(selection.symbol_names):
+            symbol = gdx_symbols.get(symbol_name)
+            if symbol is None:
+                reason = unsupported[symbol_name].reason if symbol_name in unsupported else "absent du fichier"
+                errors.append(f"« {symbol_name} » ne peut pas être chargé : {reason}.")
+                continue
+            definition = study_parameters.get(symbol_name) or study_outputs.get(symbol_name)
+            if definition is None:
+                errors.append(f"« {symbol_name} » {not_in_model}.")
+                continue
+            if len(definition.dimension_set_names) != len(symbol.domain_names):
+                errors.append(
+                    f"« {symbol_name} » a {len(symbol.domain_names)} dimension(s) dans le fichier mais "
+                    f"{len(definition.dimension_set_names)} dans le modèle ({', '.join(definition.dimension_set_names) or 'scalaire'})."
+                )
+                continue
+            if symbol_name in study_parameters:
+                values = dict(symbol.records)
+                if selection.values_policy == VALUES_MERGE:
+                    values = {**self._value_repository.get_parameter_values(symbol_name), **values}
+                fragment.parameters.append(study_parameters[symbol_name])
+                fragment.parameter_values[symbol_name] = values
+            else:
+                fragment.outputs.append(study_outputs[symbol_name])
+                fragment.output_values[symbol_name] = dict(symbol.records)
+        return fragment, errors
 
     # ------------------------------------------------------------------ construction du fragment
 

@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from guimodgms.application.use_cases.component_exchange_use_cases import ComponentImportPreview, ComponentImportResult
 from guimodgms.application.use_cases.gdx_exchange_use_cases import (
+    GdxDataSelection,
     GdxImportResult,
     GdxImportSelection,
     GdxInspection,
@@ -471,6 +472,7 @@ class GdxSelectionSchema(StrictModel):
     symbols: list[SymbolChoiceSchema] = []
     new_components: list[NewComponentSchema] = []
     conflict_policy: ImportPolicy = ImportPolicy.KEEP_EXISTING
+    include_set_elements: bool = False  # import de modèle : reprendre aussi les éléments des ensembles
 
     def to_domain(self) -> GdxImportSelection:
         """Convertit la requête en sélection du cas d'usage."""
@@ -486,7 +488,7 @@ class GdxSelectionSchema(StrictModel):
                 for s in self.symbols
             ],
             new_components=[NewComponentRequest(c.name, c.label, c.parent_component_name) for c in self.new_components],
-            conflict_policy=self.conflict_policy,
+            conflict_policy=self.conflict_policy, include_set_elements=self.include_set_elements,
         )
 
 
@@ -496,8 +498,34 @@ class GdxPreviewRequestSchema(GdxFileSchema):
     selection: GdxSelectionSchema
 
 
-class GdxImportRequestSchema(GdxPreviewRequestSchema):
-    """Demande d'import : fichier + sélection + nom du fichier (pour nommer le calcul importé)."""
+class GdxModelImportRequestSchema(GdxPreviewRequestSchema):
+    """Demande d'import de modèle (structure seulement)."""
+
+
+class GdxDataSelectionSchema(StrictModel):
+    """Ce qu'on charge dans le modèle déjà déclaré : ensembles (éléments) et symboles (valeurs)."""
+
+    set_names: list[str] = []
+    symbol_names: list[str] = []
+    elements_policy: str = "merge"
+    values_policy: str = "replace"
+
+    def to_domain(self) -> GdxDataSelection:
+        """Convertit la requête en sélection du cas d'usage."""
+        return GdxDataSelection(
+            set_names=list(self.set_names), symbol_names=list(self.symbol_names),
+            elements_policy=self.elements_policy, values_policy=self.values_policy,
+        )
+
+
+class GdxDataPreviewRequestSchema(GdxFileSchema):
+    """Demande d'aperçu d'un import de données."""
+
+    selection: GdxDataSelectionSchema
+
+
+class GdxDataImportRequestSchema(GdxDataPreviewRequestSchema):
+    """Demande d'import de données : + nom du fichier (pour nommer le calcul qui porte les valeurs de sortie)."""
 
     file_name: str = "fichier.gdx"
 

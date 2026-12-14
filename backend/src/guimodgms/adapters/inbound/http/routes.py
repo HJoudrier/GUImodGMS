@@ -11,7 +11,9 @@ from fastapi import APIRouter, Response
 from guimodgms.adapters.inbound.http.schemas import (
     ComponentFileSchema,
     GdxFileSchema,
-    GdxImportRequestSchema,
+    GdxDataImportRequestSchema,
+    GdxDataPreviewRequestSchema,
+    GdxModelImportRequestSchema,
     GdxImportResultSchema,
     GdxInspectionSchema,
     GdxPreviewRequestSchema,
@@ -43,7 +45,7 @@ from guimodgms.adapters.inbound.http.schemas import (
     ValuesResponseSchema,
 )
 from guimodgms.application.use_cases.component_exchange_use_cases import ComponentExchangeUseCases
-from guimodgms.application.use_cases.gdx_exchange_use_cases import GdxExchangeUseCases
+from guimodgms.application.use_cases.gdx_exchange_use_cases import GdxExchangeUseCases, GdxImportResult
 from guimodgms.application.use_cases.parameter_value_use_cases import ParameterValueUseCases
 from guimodgms.application.use_cases.project_exchange_use_cases import ProjectExchangeUseCases
 from guimodgms.application.use_cases.run_use_cases import RunUseCases
@@ -150,18 +152,31 @@ def build_api_router(
         """Liste les ensembles, paramètres et variables d'un fichier GDX (rien n'est importé)."""
         return GdxInspectionSchema.from_domain(gdx_exchange.inspect_file(_decode_gdx(payload.gdx_base64)))
 
-    @router.post("/gdx/import/preview", response_model=GdxPreviewSchema)
-    def preview_gdx_import(payload: GdxPreviewRequestSchema):
-        """Valide la sélection faite dans un GDX sans rien modifier."""
+    @router.post("/gdx/model/preview", response_model=GdxPreviewSchema)
+    def preview_gdx_model_import(payload: GdxPreviewRequestSchema):
+        """Import de MODÈLE : valide la sélection (structure seulement) sans rien modifier."""
         return GdxPreviewSchema.from_domain(
-            gdx_exchange.preview_import(_decode_gdx(payload.gdx_base64), payload.selection.to_domain())
+            gdx_exchange.preview_model_import(_decode_gdx(payload.gdx_base64), payload.selection.to_domain())
         )
 
-    @router.post("/gdx/import", response_model=GdxImportResultSchema)
-    def import_gdx(payload: GdxImportRequestSchema):
-        """Importe les symboles choisis d'un fichier GDX."""
+    @router.post("/gdx/model/import", response_model=GdxImportResultSchema)
+    def import_gdx_model(payload: GdxModelImportRequestSchema):
+        """Import de MODÈLE : déclare les ensembles, paramètres, sorties et composants choisis (aucune valeur)."""
+        result = gdx_exchange.import_model(_decode_gdx(payload.gdx_base64), payload.selection.to_domain())
+        return GdxImportResultSchema.from_domain(GdxImportResult(result, None))
+
+    @router.post("/gdx/data/preview", response_model=GdxPreviewSchema)
+    def preview_gdx_data_import(payload: GdxDataPreviewRequestSchema):
+        """Import de DONNÉES : valide le chargement dans le modèle déjà déclaré, sans rien modifier."""
+        return GdxPreviewSchema.from_domain(
+            gdx_exchange.preview_data_import(_decode_gdx(payload.gdx_base64), payload.selection.to_domain())
+        )
+
+    @router.post("/gdx/data/import", response_model=GdxImportResultSchema)
+    def import_gdx_data(payload: GdxDataImportRequestSchema):
+        """Import de DONNÉES : remplit éléments d'ensembles, paramètres, séries temporelles et sorties déjà déclarés."""
         return GdxImportResultSchema.from_domain(
-            gdx_exchange.import_file(_decode_gdx(payload.gdx_base64), payload.selection.to_domain(), payload.file_name)
+            gdx_exchange.import_data(_decode_gdx(payload.gdx_base64), payload.selection.to_domain(), payload.file_name)
         )
 
     # ------------------------------------------------------------------ scénarios

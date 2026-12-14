@@ -1,4 +1,5 @@
-// Fichiers GDX : produire un GDX avec les données de l'étude, ou lire un GDX en choisissant ce qu'on importe.
+// Fichiers GDX : produire un GDX avec les données de l'étude, ou lire un GDX pour en déclarer le modèle (structure, sans valeurs).
+// L'import de données (valeurs) est dans gdxDataDialog.js.
 
 import { api, encodeFileToBase64 } from "../api.js";
 import { componentTreeOptions } from "../componentTree.js";
@@ -44,16 +45,19 @@ export async function openGdxExportDialog() {
 
 // ---------------------------------------------------------------------- import
 
-/** Dialogue d'import : lire le fichier, choisir ensembles / paramètres / variables, leur rôle et leur composant, vérifier, importer. */
-export function openGdxImportDialog() {
+/**
+ * Dialogue d'import de MODÈLE : choisir les ensembles, paramètres et variables à déclarer, leur rôle et leur composant.
+ * Aucune valeur n'est lue ; les ensembles sont créés vides (sauf option) : le remplissage se fait avec l'import de données.
+ */
+export function openGdxModelImportDialog() {
   const errorBox = createErrorBox();
   const content = h("div", { class: "stack-lg" });
   const fileInput = h("input", { id: "gdx-file", type: "file", accept: ".gdx", class: "input", style: { paddingTop: "7px" } });
   const closeButton = h("button", { type: "button", class: "button" }, "Fermer");
-  const importButton = h("button", { type: "button", class: "button primary", disabled: true }, icon("upload", 16), " Importer la sélection");
+  const importButton = h("button", { type: "button", class: "button primary", disabled: true }, icon("upload", 16), " Déclarer la sélection dans le modèle");
+  const includeElementsCheckbox = h("input", { id: "gdx-include-elements", type: "checkbox", onChange: () => schedulePreview() });
 
   let gdxBase64 = "";
-  let fileName = "";
   let inspection = null;
   const selectedSets = new Map(); // nom -> { isTimeAxis, useUniverse, dimensionNames (ensemble multidimensionnel) }
   const selectedSymbols = new Map(); // nom -> { role, componentName, dimensionNames }
@@ -86,6 +90,7 @@ export function openGdxImportDialog() {
     })),
     new_components: newComponents,
     conflict_policy: policyControl?.currentPolicy() ?? "keep_existing",
+    include_set_elements: includeElementsCheckbox.checked,
   });
 
   // ------------------------------------------------------------ aperçu (déclenché à chaque changement, avec délai)
@@ -98,14 +103,14 @@ export function openGdxImportDialog() {
     const hasSelection = selectedSets.size + selectedSymbols.size > 0;
     if (!hasSelection) {
       policyControl = null;
-      previewArea.replaceChildren(h("p", { class: "muted" }, "Cochez au moins un ensemble, paramètre ou variable pour voir ce qui sera importé."));
+      previewArea.replaceChildren(h("p", { class: "muted" }, "Cochez au moins un ensemble, paramètre ou variable pour voir ce qui sera déclaré dans le modèle."));
       return refreshImportButton();
     }
     policyControl = preview.blocking_errors.length === 0 && preview.has_differences
       ? buildPolicyFieldset({ overwriteBlockers: preview.overwrite_blockers, onChange: refreshImportButton })
       : null;
     previewArea.replaceChildren(...[
-      h("h3", null, "Ce qui sera importé"),
+      h("h3", null, "Ce qui sera déclaré dans le modèle"),
       buildItemsTable(preview.items),
       preview.blocking_errors.length > 0 ? h("div", { class: "stack" }, preview.blocking_errors.map((message) => errorBanner(message))) : null,
       policyControl?.element,
@@ -121,7 +126,7 @@ export function openGdxImportDialog() {
     previewTimer = setTimeout(async () => {
       const token = ++previewToken;
       try {
-        const result = await api.previewGdxImport(gdxBase64, buildSelection());
+        const result = await api.previewGdxModelImport(gdxBase64, buildSelection());
         if (token !== previewToken) return; // une sélection plus récente a pris le relais
         preview = result;
         errorBox.clear();
@@ -286,10 +291,10 @@ export function openGdxImportDialog() {
         field({ id: "gdx-default-component", label: "Composant de destination", control: defaultSelect }), applyButton),
       inspection.symbols.length === 0 ? h("p", { class: "muted" }, "Aucun paramètre ni variable dans ce fichier.")
         : h("div", { class: "table-wrap" }, h("table", { class: "data-table gdx-table" },
-          h("thead", null, h("tr", null, h("th", null, "Importer"), h("th", null, "Nom"), h("th", null, "Type"), h("th", null, "Ensembles"), h("th", { class: "number" }, "Valeurs"), h("th", null, "Rôle"), h("th", null, "Composant"))),
+          h("thead", null, h("tr", null, h("th", null, "Importer"), h("th", null, "Nom"), h("th", null, "Type"), h("th", null, "Ensembles"), h("th", { class: "number" }, "Enregistrements"), h("th", null, "Rôle"), h("th", null, "Composant"))),
           h("tbody", null, symbolRows.map(({ row }) => row)))),
       h("p", { class: "muted tab-note" }, "Astuce : filtrez par ensemble (ex. toutes les grandeurs définies sur les batteries), cochez les symboles affichés, choisissez leur composant puis « Appliquer »."),
-      h("p", { class: "muted tab-note" }, "Une variable importée comme « sortie » garde ses valeurs dans un calcul « Import GDX » consultable dans la page Calculs."),
+      h("p", { class: "muted tab-note" }, "Une variable déclarée comme « sortie » recevra ses valeurs avec l'import de données (rangées dans un calcul « Import GDX »)."),
       unsupportedList);
     applyFilter();
     return section;
@@ -334,11 +339,14 @@ export function openGdxImportDialog() {
     const file = fileInput.files?.[0];
     if (!file) return;
     try {
-      fileName = file.name;
+
       gdxBase64 = await encodeFileToBase64(file);
       inspection = await api.inspectGdx(gdxBase64);
       const knownSets = h("datalist", { id: "gdx-set-names" }, state.study.sets.filter((setDefinition) => !(setDefinition.dimension_set_names?.length > 0)).map((setDefinition) => h("option", { value: setDefinition.name })));
-      content.replaceChildren(knownSets, buildSetsSection(), buildSymbolsSection(), buildNewComponentSection(), previewArea);
+      const elementsOption = h("label", { class: "policy-choice", for: "gdx-include-elements" }, includeElementsCheckbox,
+        h("span", null, h("b", null, "Reprendre aussi les éléments des ensembles"),
+          h("br"), h("span", { class: "muted" }, "Par défaut les ensembles sont créés sans éléments (les ensembles déjà déclarés gardent les leurs) ; l'import de données les remplit.")));
+      content.replaceChildren(knownSets, buildSetsSection(), buildSymbolsSection(), buildNewComponentSection(), elementsOption, previewArea);
       renderPreview();
     } catch (error) {
       errorBox.show(error);
@@ -346,11 +354,11 @@ export function openGdxImportDialog() {
   });
 
   const { close } = openDialog({
-    title: "Importer un fichier GDX",
+    title: "Importer un modèle depuis un GDX",
     wide: "xl",
     body: [
       h("div", { class: "field" }, h("label", { for: "gdx-file" }, "Fichier GDX"), fileInput,
-        h("span", { class: "hint" }, "Le fichier est d'abord lu pour lister son contenu ; rien n'est modifié avant votre confirmation.")),
+        h("span", { class: "hint" }, "Le fichier est d'abord lu pour lister son contenu ; rien n'est modifié avant votre confirmation. Seule la structure est déclarée : pour charger les valeurs, utilisez « Importer des données (GDX) ».")),
       content,
       errorBox.element,
     ],
@@ -360,14 +368,13 @@ export function openGdxImportDialog() {
   closeButton.addEventListener("click", close);
   importButton.addEventListener("click", async () => {
     await runWithBusyButton(importButton, errorBox, async () => {
-      const result = await api.importGdx(gdxBase64, buildSelection(), fileName);
+      const result = await api.importGdxModel(gdxBase64, buildSelection());
       await reloadStudyAndRefreshViews();
       const count = (list) => list.length;
       content.replaceChildren(
-        infoBanner([h("b", null, "Import terminé. "), `${count(result.created)} créé(s), ${count(result.updated)} mis à jour, ${count(result.unchanged)} inchangé(s).`]),
+        infoBanner([h("b", null, "Modèle importé. "), `${count(result.created)} créé(s), ${count(result.updated)} mis à jour, ${count(result.unchanged)} inchangé(s). Aucune valeur n'a été chargée.`]),
         h("div", { class: "page-actions" },
-          h("a", { class: "button primary", href: "/", onClick: () => close() }, "Voir les composants"),
-          result.run_id ? h("a", { class: "button", href: `/runs/${result.run_id}`, onClick: () => close() }, "Voir les valeurs de sortie importées") : null));
+          h("a", { class: "button primary", href: "/", onClick: () => close() }, "Voir les composants")));
       importButton.hidden = true;
       fileInput.disabled = true;
     });

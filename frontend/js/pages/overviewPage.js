@@ -6,7 +6,8 @@ import { Scope, h } from "../dom.js";
 import { icon } from "../icons.js";
 import { openComponentDialog } from "../components/componentDialog.js";
 import { openImportDialog } from "../components/componentExchangeDialogs.js";
-import { openGdxExportDialog, openGdxImportDialog } from "../components/gdxDialogs.js";
+import { openGdxDataImportDialog } from "../components/gdxDataDialog.js";
+import { openGdxExportDialog, openGdxModelImportDialog } from "../components/gdxDialogs.js";
 import { pageHeader } from "../components/layout.js";
 import { openProjectExportDialog, openProjectImportDialog } from "../components/projectDialogs.js";
 import { formatDateTime, runStatusBadge } from "../components/runWidgets.js";
@@ -46,7 +47,8 @@ export async function mountOverviewPage(outlet) {
 
   outlet.append(h("div", { class: "page" },
     pageHeader({ title: "Vue d'ensemble", subtitle: "Regroupez les paramètres qui agissent sur un même périmètre dans un composant.", actions: [
-      h("button", { type: "button", class: "button", onClick: () => openGdxImportDialog() }, icon("upload", 16), " Importer un GDX"),
+      h("button", { type: "button", class: "button", onClick: () => openGdxModelImportDialog() }, icon("upload", 16), " Importer un modèle (GDX)"),
+      h("button", { type: "button", class: "button", onClick: () => openGdxDataImportDialog() }, icon("upload", 16), " Importer des données (GDX)"),
       h("button", { type: "button", class: "button", onClick: () => void openGdxExportDialog() }, icon("download", 16), " Exporter en GDX"),
       h("button", { type: "button", class: "button", onClick: () => openProjectImportDialog() }, icon("upload", 16), " Charger un projet"),
       h("button", { type: "button", class: "button", onClick: () => openProjectExportDialog() }, icon("download", 16), " Enregistrer le projet"),

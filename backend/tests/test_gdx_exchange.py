@@ -75,6 +75,20 @@ def selection(**overrides):
 
 def post(client, path, content, **selection_overrides):
     body = {"gdx_base64": as_base64(content), "selection": selection(**selection_overrides)}
+    if path.endswith("/data/import"):
+        body["file_name"] = "demo.gdx"
+    return client.post(path, json=body)
+
+
+def data_selection(**overrides):
+    base = {"set_names": [], "symbol_names": [], "elements_policy": "merge", "values_policy": "replace"}
+    base.update(overrides)
+    return base
+
+
+def post_data(client, path, content, **selection_overrides):
+    """Import de DONNÉES : sélection d'ensembles et de symboles à remplir dans le modèle déjà déclaré."""
+    body = {"gdx_base64": as_base64(content), "selection": data_selection(**selection_overrides)}
     if path.endswith("/import"):
         body["file_name"] = "demo.gdx"
     return client.post(path, json=body)
@@ -139,14 +153,14 @@ def test_import_selected_symbols_into_new_component_and_subcomponent(client):
                  {"name": "eff", "role": "parameter", "component_name": "storage"},
                  {"name": "soc", "role": "output", "component_name": "bess_sub"}],
     )
-    preview = post(client, "/api/gdx/import/preview", sample_gdx(), **chosen).json()
+    preview = post(client, "/api/gdx/model/preview", sample_gdx(), **chosen).json()
     assert preview["blocking_errors"] == []
     by_name = {i["name"]: i for i in preview["items"]}
     # « bess » et son parent « units » sont ajoutés d'office parce que pmax et soc en dépendent
     assert "requis par" in by_name["bess"]["detail"] and "requis par" in by_name["units"]["detail"]
     assert client.get("/api/study").json()["sets"] == []  # l'aperçu n'écrit rien
 
-    result = post(client, "/api/gdx/import", sample_gdx(), **chosen)
+    result = post(client, "/api/gdx/model/import", sample_gdx(), **chosen)
     assert result.status_code == 200, result.text
     study = client.get("/api/study").json()
     components = {c["name"]: c for c in study["components"]}
@@ -156,45 +170,126 @@ def test_import_selected_symbols_into_new_component_and_subcomponent(client):
     parameters = {p["name"]: p for p in study["parameters"]}
     assert set(parameters) == {"pmax", "eff"} and parameters["pmax"]["component_name"] == "bess_sub"
     assert parameters["pmax"]["label"] == "Puissance max"
+    output = study["outputs"][0]
+    assert output["name"] == "soc" and output["component_name"] == "bess_sub"
+    # Import de MODÈLE : structure seulement. Ensembles vides, aucune valeur, aucun calcul « importé ».
+    assert all(s["elements"] == [] for s in sets.values())
+    assert client.get("/api/parameters/pmax/values").json()["entries"] == []
+    assert client.get("/api/parameters/eff/values").json()["entries"] == []
+    assert result.json()["run_id"] is None and client.get("/api/runs").json() == []
+
+
+def test_data_import_fills_the_declared_model(client):
+    client.post("/api/gdx/model/import", json={"gdx_base64": as_base64(sample_gdx()), "selection": selection(
+        new_components=[{"name": "storage", "label": "Stockage"}],
+        symbols=[{"name": "pmax", "component_name": "storage"}, {"name": "avail"}, {"name": "eff"}, {"name": "soc", "role": "output"}])})
+    names = ["units", "bess", "t"]
+    chosen = dict(set_names=names, symbol_names=["pmax", "avail", "eff", "soc"])
+    preview = post_data(client, "/api/gdx/data/preview", sample_gdx(), **chosen).json()
+    assert preview["blocking_errors"] == []
+    by_name = {i["name"]: i for i in preview["items"]}
+    assert by_name["units"]["detail"] == "éléments : +3 / −0" and by_name["pmax"]["detail"] == "2 valeur(s)"
+    assert "Import GDX" in by_name["soc"]["detail"]
+    assert client.get("/api/parameters/pmax/values").json()["entries"] == []  # l'aperçu n'écrit rien
+
+    result = post_data(client, "/api/gdx/data/import", sample_gdx(), **chosen)
+    assert result.status_code == 200, result.text
+    sets = {s["name"]: s for s in client.get("/api/study").json()["sets"]}
+    assert sets["units"]["elements"] == ["B1", "B2", "G1"] and sets["bess"]["elements"] == ["B1", "B2"] and sets["t"]["elements"] == ["t1", "t2"]
     assert client.get("/api/parameters/pmax/values").json()["entries"] == [
         {"index": ["B1"], "value": 40.5}, {"index": ["B2"], "value": 10.0}]
     assert client.get("/api/parameters/eff/values").json()["entries"] == [{"index": [], "value": 0.9}]
-    output = study["outputs"][0]
-    assert output["name"] == "soc" and output["component_name"] == "bess_sub"
     # La sortie a ses valeurs dans un calcul « importé »
     run_id = result.json()["run_id"]
     run = client.get(f"/api/runs/{run_id}").json()
     assert run["runner_kind"] == "gdx_import" and run["status"] == "succeeded" and run["label"].startswith("Import GDX")
     values = client.get(f"/api/runs/{run_id}/outputs/soc").json()["entries"]
     assert {tuple(e["index"]): e["value"] for e in values} == {("B1", "t1"): 3.0, ("B2", "t2"): 4.5}
+    # Les définitions du modèle n'ont pas bougé
+    assert next(p for p in client.get("/api/study").json()["parameters"] if p["name"] == "pmax")["component_name"] == "storage"
+
+
+def test_data_import_never_creates_or_changes_the_model(client):
+    assert client.get("/api/study").json()["parameters"] == []
+    unknown = post_data(client, "/api/gdx/data/preview", sample_gdx(), set_names=["t"], symbol_names=["pmax"]).json()
+    assert any("n'existe pas dans le modèle" in e for e in unknown["blocking_errors"])
+    refused = post_data(client, "/api/gdx/data/import", sample_gdx(), symbol_names=["pmax"])
+    assert refused.status_code == 422 and client.get("/api/study").json()["parameters"] == []
+    assert post_data(client, "/api/gdx/data/preview", sample_gdx()).json()["blocking_errors"] == ["Aucun ensemble ni symbole sélectionné."]
+
+
+def test_data_import_checks_dimensions_elements_and_file_content(client):
+    client.post("/api/sets", json={"name": "t", "label": "Temps", "elements": ["t1"]})
+    client.post("/api/sets", json={"name": "bess", "label": "Batteries", "elements": ["B1"]})
+    client.post("/api/parameters", json={"name": "pmax", "label": "x", "dimension_set_names": ["bess"]})
+    client.post("/api/parameters", json={"name": "avail", "label": "x", "dimension_set_names": ["bess"]})  # 1 dimension, 2 dans le fichier
+    client.post("/api/parameters", json={"name": "eff", "label": "x", "dimension_set_names": []})
+    content = sample_gdx()
+    content.data_symbols.append(GdxDataSymbol("bad", "parameter", "", ("t",), {("t1",): float("inf")}))
+    client.post("/api/parameters", json={"name": "bad", "label": "x", "dimension_set_names": ["t"]})
+
+    wrong_dimensions = post_data(client, "/api/gdx/data/preview", content, symbol_names=["avail"]).json()
+    assert any("dimension(s) dans le fichier" in e for e in wrong_dimensions["blocking_errors"])
+    # B2 n'est pas dans l'ensemble « bess » du modèle : il faut charger l'ensemble aussi
+    missing_element = post_data(client, "/api/gdx/data/preview", content, symbol_names=["pmax"]).json()
+    assert any("B2" in e for e in missing_element["blocking_errors"])
+    assert post_data(client, "/api/gdx/data/preview", content, symbol_names=["pmax"], set_names=["bess"]).json()["blocking_errors"] == []
+    infinite = post_data(client, "/api/gdx/data/preview", content, symbol_names=["bad"]).json()
+    assert any("fini" in e.lower() for e in infinite["blocking_errors"])
+    assert any("équations" in e for e in post_data(client, "/api/gdx/data/preview", content, symbol_names=["balance"]).json()["blocking_errors"])
+    assert any("absent du fichier" in e for e in post_data(client, "/api/gdx/data/preview", content, set_names=["nope"]).json()["blocking_errors"])
+
+
+def test_data_policies_merge_or_replace_elements_and_values(client):
+    client.post("/api/sets", json={"name": "t", "label": "Temps", "elements": ["t2", "t9"]})
+    client.post("/api/sets", json={"name": "units", "label": "Unités", "elements": []})
+    client.post("/api/sets", json={"name": "bess", "label": "Batteries", "elements": [], "parent_set_name": "units"})
+    client.post("/api/parameters", json={"name": "pmax", "label": "x", "dimension_set_names": ["bess"]})
+    client.put("/api/parameters/pmax/values", json={"entries": []})
+    base = dict(set_names=["units", "bess", "t"], symbol_names=["pmax"])
+    post_data(client, "/api/gdx/data/import", sample_gdx(), **base)
+    sets = {s["name"]: s["elements"] for s in client.get("/api/study").json()["sets"]}
+    assert sets["t"] == ["t2", "t9", "t1"]  # fusion : éléments actuels puis nouveaux
+    post_data(client, "/api/gdx/data/import", sample_gdx(), elements_policy="replace", **base)
+    assert {s["name"]: s["elements"] for s in client.get("/api/study").json()["sets"]}["t"] == ["t1", "t2"]
+
+    # valeurs : « fusionner » conserve les index absents du fichier ; « remplacer » les efface
+    client.put("/api/parameters/pmax/values", json={"entries": [{"index": ["B1"], "value": 1.0}, {"index": ["B2"], "value": 2.0}]})
+    smaller = sample_gdx()
+    smaller.data_symbols[0] = GdxDataSymbol("pmax", "parameter", "", ("bess",), {("B1",): 99.0})
+    post_data(client, "/api/gdx/data/import", smaller, symbol_names=["pmax"], values_policy="merge")
+    assert {tuple(e["index"]): e["value"] for e in client.get("/api/parameters/pmax/values").json()["entries"]} == {("B1",): 99.0, ("B2",): 2.0}
+    post_data(client, "/api/gdx/data/import", smaller, symbol_names=["pmax"], values_policy="replace")
+    assert client.get("/api/parameters/pmax/values").json()["entries"] == [{"index": ["B1"], "value": 99.0}]
+    assert post_data(client, "/api/gdx/data/preview", smaller, symbol_names=["pmax"], values_policy="bizarre").json()["blocking_errors"]
 
 
 def test_untyped_domains_are_inferred_or_mapped_to_an_existing_set(client):
     client.post("/api/sets", json={"name": "letters", "label": "Lettres", "elements": ["a", "b"]})
     chosen = dict(symbols=[{"name": "loose", "role": "parameter", "dimension_set_names": ["letters", "loose_cols"]}])
-    assert post(client, "/api/gdx/import", sample_gdx(), **chosen).status_code == 200
+    assert post(client, "/api/gdx/model/import", sample_gdx(), include_set_elements=True, **chosen).status_code == 200
     study = client.get("/api/study").json()
     inferred = next(s for s in study["sets"] if s["name"] == "loose_cols")
-    assert inferred["elements"] == ["x", "y"]
+    assert inferred["elements"] == ["x", "y"]  # éléments déduits du fichier, car demandés
     assert next(p for p in study["parameters"] if p["name"] == "loose")["dimension_set_names"] == ["letters", "loose_cols"]
     # Valeur de dimension non typée sans choix : ensemble par défaut « <nom>_dim<k> » déduit
-    assert post(client, "/api/gdx/import/preview", sample_gdx(), symbols=[{"name": "loose"}]).json()["blocking_errors"] == []
+    assert post(client, "/api/gdx/model/preview", sample_gdx(), symbols=[{"name": "loose"}]).json()["blocking_errors"] == []
 
 
 def test_selection_errors_are_reported_without_writing(client):
     content = sample_gdx()
     content.data_symbols.append(GdxDataSymbol("bad", "parameter", "", ("t",), {("t1",): float("inf")}))
     content.sets.append(GdxSetSymbol("dirty", "", "*", ("ok", "a.b")))
-    unknown_component = post(client, "/api/gdx/import/preview", content, symbols=[{"name": "eff", "component_name": "ghost"}]).json()
+    unknown_component = post(client, "/api/gdx/model/preview", content, symbols=[{"name": "eff", "component_name": "ghost"}]).json()
     assert any("ghost" in e for e in unknown_component["blocking_errors"])
-    not_importable = post(client, "/api/gdx/import/preview", content, symbols=[{"name": "balance"}, {"name": "absent"}]).json()
+    not_importable = post(client, "/api/gdx/model/preview", content, symbols=[{"name": "balance"}, {"name": "absent"}]).json()
     assert any("équations" in e for e in not_importable["blocking_errors"]) and any("absent du fichier" in e for e in not_importable["blocking_errors"])
-    infinite = post(client, "/api/gdx/import/preview", content, symbols=[{"name": "bad"}]).json()
-    assert any("non fini" in e.lower() or "finie" in e.lower() for e in infinite["blocking_errors"])
-    dirty = post(client, "/api/gdx/import/preview", content, sets=[{"name": "dirty"}]).json()
+    # Les éléments sont des données : ils ne sont contrôlés que si on demande à les reprendre dans le modèle.
+    assert post(client, "/api/gdx/model/preview", content, sets=[{"name": "dirty"}]).json()["blocking_errors"] == []
+    dirty = post(client, "/api/gdx/model/preview", content, sets=[{"name": "dirty"}], include_set_elements=True).json()
     assert any("a.b" in e for e in dirty["blocking_errors"])
-    assert post(client, "/api/gdx/import/preview", content).json()["blocking_errors"] == ["Aucun symbole sélectionné."]
-    refused = post(client, "/api/gdx/import", content, symbols=[{"name": "bad"}])
+    assert post(client, "/api/gdx/model/preview", content).json()["blocking_errors"] == ["Aucun symbole sélectionné."]
+    refused = post(client, "/api/gdx/model/import", content, symbols=[{"name": "balance"}])
     assert refused.status_code == 422
     assert client.get("/api/study").json()["parameters"] == [] and client.get("/api/runs").json() == []
 
@@ -229,9 +324,9 @@ def test_sets_whose_domain_is_themselves_or_cyclic_fall_back_to_the_universe(cli
     assert inspected["under_alias"]["domain_names"] == ["i", "j"]
 
     names = ["self_ref", "a", "b", "via_alias", "orphan", "child_of_a", "i"]
-    preview = post(client, "/api/gdx/import/preview", cyclic_gdx(), sets=[{"name": n} for n in names]).json()
+    preview = post(client, "/api/gdx/model/preview", cyclic_gdx(), sets=[{"name": n} for n in names]).json()
     assert preview["blocking_errors"] == []
-    assert post(client, "/api/gdx/import", cyclic_gdx(), sets=[{"name": n} for n in names]).status_code == 200
+    assert post(client, "/api/gdx/model/import", cyclic_gdx(), sets=[{"name": n} for n in names]).status_code == 200
     sets = {s["name"]: s for s in client.get("/api/study").json()["sets"]}
     assert all(sets[n]["parent_set_name"] is None for n in ("self_ref", "a", "b", "orphan", "i"))
     assert sets["via_alias"]["parent_set_name"] == "i" and sets["child_of_a"]["parent_set_name"] == "a"
@@ -239,33 +334,34 @@ def test_sets_whose_domain_is_themselves_or_cyclic_fall_back_to_the_universe(cli
 
 def test_user_can_force_a_set_onto_the_universe(client):
     content = GdxContent(sets=[GdxSetSymbol("units", "", "*", ("B1", "B2")), GdxSetSymbol("bess", "", "units", ("B1",))])
-    preview = post(client, "/api/gdx/import/preview", content, sets=[{"name": "bess", "use_universe": True}]).json()
+    preview = post(client, "/api/gdx/model/preview", content, sets=[{"name": "bess", "use_universe": True}]).json()
     assert preview["blocking_errors"] == [] and [i["name"] for i in preview["items"]] == ["bess"]  # « units » n'est plus requis
     assert "universel" in preview["items"][0]["detail"]
-    assert post(client, "/api/gdx/import", content, sets=[{"name": "bess", "use_universe": True}]).status_code == 200
+    assert post(client, "/api/gdx/model/import", content, sets=[{"name": "bess", "use_universe": True}]).status_code == 200
     assert client.get("/api/study").json()["sets"][0]["parent_set_name"] is None
 
 
 def test_multidimensional_sets_are_imported_with_their_dimensions(client):
-    chosen = dict(sets=[{"name": "link"}, {"name": "under_alias"}, {"name": "loose_map", "dimension_set_names": ["p_set", "q_set"]}])
-    preview = post(client, "/api/gdx/import/preview", cyclic_gdx(), **chosen).json()
+    chosen = dict(sets=[{"name": "link"}, {"name": "under_alias"}, {"name": "loose_map", "dimension_set_names": ["p_set", "q_set"]}],
+                  include_set_elements=True)
+    preview = post(client, "/api/gdx/model/preview", cyclic_gdx(), **chosen).json()
     assert preview["blocking_errors"] == []
     by_name = {i["name"]: i for i in preview["items"]}
     assert "n-uplet" in by_name["link"]["detail"] and "requis par" in by_name["i"]["detail"] and "déduit" in by_name["p_set"]["detail"]
-    assert post(client, "/api/gdx/import", cyclic_gdx(), **chosen).status_code == 200
+    assert post(client, "/api/gdx/model/import", cyclic_gdx(), **chosen).status_code == 200
     sets = {s["name"]: s for s in client.get("/api/study").json()["sets"]}
     assert sets["link"]["dimension_set_names"] == ["i", "j"] and sets["link"]["tuples"] == [["i1", "j1"], ["i2", "j2"]]
     assert sets["under_alias"]["dimension_set_names"] == ["i", "j"]
     assert sets["loose_map"]["dimension_set_names"] == ["p_set", "q_set"] and sets["p_set"]["elements"] == ["p"]
     # Réimport : rien à changer
-    again = post(client, "/api/gdx/import/preview", cyclic_gdx(), **chosen).json()
+    again = post(client, "/api/gdx/model/preview", cyclic_gdx(), **chosen).json()
     assert {i["status"] for i in again["items"]} == {"identical"}
 
 
 def test_a_multidimensional_set_cannot_be_used_as_a_symbol_dimension(client):
     content = cyclic_gdx()
     content.data_symbols.append(GdxDataSymbol("bad", "parameter", "", ("link",), {("i1",): 1.0}))
-    preview = post(client, "/api/gdx/import/preview", content, symbols=[{"name": "bad"}]).json()
+    preview = post(client, "/api/gdx/model/preview", content, symbols=[{"name": "bad"}]).json()
     assert any("multidimensionnel" in e for e in preview["blocking_errors"])
 
 
@@ -286,16 +382,17 @@ def test_existing_names_follow_the_keep_or_overwrite_policy(client):
     client.post("/api/parameters", json={"name": "pmax", "label": "Mon libellé", "dimension_set_names": ["bess"]})
     client.put("/api/parameters/pmax/values", json={"entries": [{"index": ["B1"], "value": 1.0}]})
     chosen = dict(symbols=[{"name": "pmax"}])
-    preview = post(client, "/api/gdx/import/preview", sample_gdx(), **chosen).json()
+    preview = post(client, "/api/gdx/model/preview", sample_gdx(), **chosen).json()
     assert preview["has_differences"] is True and {i["name"]: i["status"] for i in preview["items"]}["pmax"] == "different"
 
-    post(client, "/api/gdx/import", sample_gdx(), **chosen)  # garder l'existant
+    post(client, "/api/gdx/model/import", sample_gdx(), **chosen)  # garder l'existant
     assert client.get("/api/parameters/pmax/values").json()["entries"] == [{"index": ["B1"], "value": 1.0}]
-    post(client, "/api/gdx/import", sample_gdx(), conflict_policy="overwrite", **chosen)
-    assert len(client.get("/api/parameters/pmax/values").json()["entries"]) == 2
+    post(client, "/api/gdx/model/import", sample_gdx(), conflict_policy="overwrite", **chosen)
+    # « remplacer » met à jour la définition, jamais les valeurs (c'est le rôle de l'import de données)
+    assert client.get("/api/parameters/pmax/values").json()["entries"] == [{"index": ["B1"], "value": 1.0}]
     assert next(p for p in client.get("/api/study").json()["parameters"] if p["name"] == "pmax")["label"] == "Puissance max"
 
-    clash = post(client, "/api/gdx/import/preview", sample_gdx(), symbols=[{"name": "pmax", "role": "output"}]).json()
+    clash = post(client, "/api/gdx/model/preview", sample_gdx(), symbols=[{"name": "pmax", "role": "output"}]).json()
     assert clash["blocking_errors"] and {i["name"]: i["status"] for i in clash["items"]}["pmax"] == "conflict"
 
 
@@ -342,10 +439,16 @@ def test_real_gdx_round_trip_through_the_api(tmp_path):
     assert {s["name"]: s["kind"] for s in inspection["symbols"]} == {"pmax": "parameter", "eff": "parameter"}
 
     target = make_client(tmp_path / "b", real_gateway)
-    body = {"gdx_base64": base64.b64encode(gdx_bytes).decode(), "file_name": "etude.gdx", "selection": selection(
+    encoded = base64.b64encode(gdx_bytes).decode()
+    body = {"gdx_base64": encoded, "selection": selection(
         sets=[{"name": "t", "is_time_axis": True}], new_components=[{"name": "storage", "label": "Stockage"}],
         symbols=[{"name": "pmax", "component_name": "storage"}, {"name": "eff", "component_name": "storage"}])}
-    assert target.post("/api/gdx/import", json=body).status_code == 200
+    assert target.post("/api/gdx/model/import", json=body).status_code == 200
+    assert target.get("/api/parameters/pmax/values").json()["entries"] == []  # le modèle est déclaré, sans données
+    assert next(s for s in target.get("/api/study").json()["sets"] if s["name"] == "t")["elements"] == []
+    data = {"gdx_base64": encoded, "file_name": "etude.gdx", "selection": data_selection(set_names=["units", "bess", "t"], symbol_names=["pmax", "eff"])}
+    assert target.post("/api/gdx/data/import", json=data).status_code == 200
+    assert next(s for s in target.get("/api/study").json()["sets"] if s["name"] == "t")["elements"] == ["t1", "t2"]
     assert target.get("/api/parameters/pmax/values").json()["entries"] == [{"index": ["B1"], "value": 40.5}]
     assert target.get("/api/parameters/eff/values").json()["entries"] == [{"index": [], "value": 0.9}]
     assert next(s for s in target.get("/api/study").json()["sets"] if s["name"] == "units")["label"] == "Unités é"
@@ -378,9 +481,10 @@ def test_real_gdx_with_alias_and_multidimensional_sets(tmp_path):
     inspection = {s["name"]: s for s in client.post("/api/gdx/inspect", json={"gdx_base64": encoded}).json()["sets"]}
     assert inspection["map"]["dimension"] == 2 and inspection["map2"]["domain_names"] == ["i", "j"]
     assert inspection["sub"]["parent_name"] == "i" and inspection["sub"]["parent_problem"] is None
-    body = {"gdx_base64": encoded, "file_name": "s.gdx", "selection": selection(
-        sets=[{"name": "map"}, {"name": "map2"}, {"name": "sub"}, {"name": "loose", "dimension_set_names": ["p_set", "q_set"]}])}
-    assert client.post("/api/gdx/import", json=body).status_code == 200
+    body = {"gdx_base64": encoded, "selection": selection(
+        sets=[{"name": "map"}, {"name": "map2"}, {"name": "sub"}, {"name": "loose", "dimension_set_names": ["p_set", "q_set"]}],
+        include_set_elements=True)}
+    assert client.post("/api/gdx/model/import", json=body).status_code == 200
     sets = {s["name"]: s for s in client.get("/api/study").json()["sets"]}
     assert sets["map"]["tuples"] == [["i1", "j1"], ["i2", "j2"]] and sets["map2"]["dimension_set_names"] == ["i", "j"]
     assert sets["sub"]["parent_set_name"] == "i" and sets["loose"]["dimension_set_names"] == ["p_set", "q_set"]

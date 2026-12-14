@@ -89,8 +89,12 @@ export const api = {
   /** Adresse de téléchargement du GDX de l'étude ; avec `runId`, il contient aussi les sorties de ce calcul. */
   gdxExportUrl: (runId) => `/api/gdx/export${runId ? `?run_id=${encodeURIComponent(runId)}` : ""}`,
   inspectGdx: (gdxBase64) => sendRequest("POST", "/gdx/inspect", { gdx_base64: gdxBase64 }),
-  previewGdxImport: (gdxBase64, selection) => sendRequest("POST", "/gdx/import/preview", { gdx_base64: gdxBase64, selection }),
-  importGdx: (gdxBase64, selection, fileName) => sendRequest("POST", "/gdx/import", { gdx_base64: gdxBase64, selection, file_name: fileName }),
+  // Import de modèle : déclare ensembles, paramètres, sorties et composants (aucune valeur).
+  previewGdxModelImport: (gdxBase64, selection) => sendRequest("POST", "/gdx/model/preview", { gdx_base64: gdxBase64, selection }),
+  importGdxModel: (gdxBase64, selection) => sendRequest("POST", "/gdx/model/import", { gdx_base64: gdxBase64, selection }),
+  // Import de données : remplit éléments et valeurs de ce que le modèle déclare déjà.
+  previewGdxDataImport: (gdxBase64, selection) => sendRequest("POST", "/gdx/data/preview", { gdx_base64: gdxBase64, selection }),
+  importGdxData: (gdxBase64, selection, fileName) => sendRequest("POST", "/gdx/data/import", { gdx_base64: gdxBase64, selection, file_name: fileName }),
 
   /** Adresse de téléchargement du fichier de projet (JSON) ; valeurs et historique des calculs sont facultatifs. */
   projectExportUrl: (includeValues, includeRuns) => `/api/project/export?include_values=${includeValues}&include_runs=${includeRuns}`,

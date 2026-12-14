@@ -121,16 +121,21 @@ py -m pip install -e ".[gdx]"
 Elle ne demande pas de licence GAMS, seulement un dossier système GAMS (celui de l'exécutable des réglages de calcul, ou de `gams` dans le PATH). Sans GAMS installé : `py -m pip install gamspy_base`.
 
 - **Exporter en GDX** : tous les ensembles (sous-ensembles compris, déclarés avec leur parent) et tous les paramètres avec leurs valeurs saisies. On peut ajouter les sorties d'un calcul : elles sont écrites comme variables (valeur « level »).
-- **Importer un GDX** : le fichier est d'abord lu pour **lister** ses ensembles, paramètres et variables ; vous cochez ce qui vous intéresse, choisissez pour chaque symbole son **rôle** (paramètre d'entrée ou sortie) et son **composant** d'accueil (existant, ou créé dans le dialogue, sous-composant possible). Un aperçu valide la sélection avant toute écriture.
+Deux imports distincts, chacun avec un aperçu avant écriture :
+
+- **Importer un modèle (GDX)** : *quels champs apparaissent dans le modèle*. Le fichier est lu pour **lister** ses ensembles, paramètres et variables ; vous cochez ce qui doit être **déclaré**, choisissez pour chaque symbole son **rôle** (paramètre d'entrée ou sortie) et son **composant** d'accueil (existant, ou créé dans le dialogue, sous-composant possible). **Aucune valeur n'est chargée** : les ensembles sont créés vides (ceux déjà déclarés gardent leurs éléments), sauf si vous cochez « Reprendre aussi les éléments des ensembles ».
+- **Importer des données (GDX)** : *remplir ce que le modèle déclare*. Vous cochez les ensembles (éléments, ou n-uplets) et les paramètres, séries temporelles et sorties à charger ; seuls les symboles déjà déclarés sont acceptés (sinon : « importez d'abord le modèle ») et la structure n'est jamais modifiée. Les ensembles dont dépendent les symboles cochés sont cochés avec eux. Deux options : éléments des ensembles (**ajouter** à l'existant ou **remplacer**) et valeurs des paramètres (**remplacer** ou **compléter**). Les valeurs d'une sortie vont dans un calcul « Import GDX » (page Calculs).
+
+Détails de l'import de modèle :
   - **Filtres** : la liste des paramètres et variables se filtre par texte (nom ou description), par **ensemble sur lequel le symbole est défini** (avec le nombre de symboles par ensemble, et « scalaires ») et par nature. « Cocher les symboles affichés » et « Appliquer aux symboles cochés affichés » n'agissent que sur les lignes visibles : filtrez par ensemble (ex. `b`), cochez, choisissez le composant puis appliquez, pour regrouper d'un coup toutes les grandeurs d'un même ensemble.
   - Les ensembles dont dépendent les symboles choisis (et leurs parents) sont ajoutés automatiquement.
   - Un paramètre dont un domaine n'est pas typé (`*`) demande l'ensemble à utiliser : un ensemble existant, ou un nouveau nom (créé à partir des éléments du fichier).
-  - Une variable importée comme « sortie » garde ses valeurs dans un calcul « Import GDX » (page Calculs).
+  - Une variable déclarée comme « sortie » reçoit ses valeurs avec l'import de données.
   - Même politique de conflit que pour le XML : « conserver l'existant » (défaut) ou « remplacer ».
   - **Ensemble universel** : un ensemble sans parent est défini sur l'univers (`*` en GAMS). Si le domaine déclaré dans le fichier est l'ensemble lui-même, fait partie d'un cycle, ou est introuvable, l'ensemble est automatiquement défini sur l'univers (signalé dans la liste et l'aperçu) ; la colonne « Univers » permet aussi de le forcer pour n'importe quel ensemble. Les domaines déclarés par un alias (`alias(i,ai)`) sont ramenés à l'ensemble visé.
   - **Ensembles multidimensionnels** (ex. `Set map(i,j)`) : importés comme des ensembles à plusieurs dimensions (liste de n-uplets) ; chaque dimension doit être un ensemble simple (existant, du fichier, ou déduit des éléments pour un domaine `*`). Ils se créent aussi à la main (« Nouvel ensemble » → type multidimensionnel) et s'exportent en GDX. Ils ne peuvent pas servir de dimension à un paramètre ni de parent ; ils ne sont pas inclus dans l'export XML d'un composant.
   - Non importés (listés avec la raison) : équations, ensembles sans dimension. Les valeurs spéciales (`inf`, `NaN`) sont refusées ; les éléments d'ensemble contenant `.` `,` `/` ou des guillemets aussi.
-- API : `GET /api/gdx/export?run_id=`, `POST /api/gdx/inspect`, `POST /api/gdx/import/preview`, `POST /api/gdx/import` (fichier en base64 dans `gdx_base64`).
+- API : `GET /api/gdx/export?run_id=`, `POST /api/gdx/inspect`, `POST /api/gdx/model/preview`, `POST /api/gdx/model/import` (structure, option `include_set_elements`), `POST /api/gdx/data/preview`, `POST /api/gdx/data/import` (valeurs ; `set_names`, `symbol_names`, `elements_policy`, `values_policy`, `file_name`). Fichier en base64 dans `gdx_base64`.
 
 ## Scénarios et comparaison de calculs
 
